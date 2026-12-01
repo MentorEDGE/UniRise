@@ -28,6 +28,9 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class ApiKeyFilter extends OncePerRequestFilter {
 	/** Public: no session yet. The handlers find the tenant from the account. */
 	static final Set<String> PUBLIC = Set.of("/api/login", "/api/login/2fa", "/api/login/2fa/setup", "/api/login/2fa/enable", "/api/admin/login", "/api/logout", "/api/enquiries", "/api/password/forgot", "/api/password/check", "/api/password/set");
+	/** Single sign-on (2026-12-01): which providers exist, and the way out to Google or Microsoft and back. */
+	static boolean isPublic(String p) { return PUBLIC.contains(p) || p.equals("/api/sso/providers") || p.matches("/api/sso/(google|microsoft)/(start|callback)"); }
+
 	/** Old-model modules with no screen, parked by decision D3 (2026-11-14): tables kept, endpoints not exposed. */
 	static final List<String> PARKED = List.of("/api/milestones", "/api/meeting-logs", "/api/reminders", "/api/progress-settings", "/api/projects", "/api/periods", "/api/relationships", "/api/role-grants", "/api/auth/");
 
@@ -77,14 +80,23 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 		String key = req.getHeader("X-API-Key");
 		String cookie = cookie(req);
 		boolean browser = key == null;
-		if (browser && !PUBLIC.contains(p) && cookie == null) { res.sendError(401); return; } // no credential at all
+		if (browser && !isPublic(p) && cookie == null) { res.sendError(401); return; } // no credential at all
 		if (browser && isChange(req) && !"1".equals(req.getHeader("X-RDMS"))) { res.sendError(403, "Missing request header."); return; }
-		if (PUBLIC.contains(p)) { chain.doFilter(req, res); return; }
+		if (isPublic(p)) { chain.doFilter(req, res); return; }
 
 		Optional<TenantInfo> tenant = Optional.empty();
 		if (key != null) {
 			if (key.length() <= 200) tenant = directory.byKeyHash(Provisioner.hash(key));
-			if (tenant.isPresent()) req.setAttribute("service", true);
+			if (tenant.isPresent()) {
+				req.setAttribute("service", true);
+				// Keys the Office makes for its own systems (2026-12-01): read keys only read; sync keys also write faculty under /api/integration/.
+				var k = directory.keyInfo(Provisioner.hash(key)).orElse(null);
+				String scope = k == null ? "full" : k.scope();
+				req.setAttribute("keyScope", scope);
+				if (k != null) req.setAttribute("keyName", k.name());
+				if (!scope.equals("full") && isChange(req) && !(scope.equals("sync") && p.startsWith("/api/integration/"))) { res.sendError(403, "This key may not make changes here."); return; }
+				if (!scope.equals("full") && p.startsWith("/api/office/integrations")) { res.sendError(403); return; }
+			}
 		} else {
 			var session = sessions.read(cookie);
 			if (session.isPresent()) {

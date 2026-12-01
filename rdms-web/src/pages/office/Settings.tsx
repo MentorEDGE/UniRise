@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Alert, Field, Input, NumberInput, PageTitle, Panel, Select, Tabs, TextArea, useToast } from '../../components/ui';
-import { schoolOf } from '../../lib/org';
-import { ENTITY_LABEL, OPTION_LISTS, kindOn, listOf } from '../../lib/types';
+import { hasSchools, schoolOf } from '../../lib/org';
+import { ENDORSE_NAME, ENTITY_LABEL, OPTION_LISTS, SEED_MONEY_MAX_LIMIT, kindOn, limitsOf, listOf } from '../../lib/types';
+import type { EndorseStep } from '../../lib/types';
 import type { AnyRecord, CustomField, EntityKind, ListKey } from '../../lib/types';
 
 const RECORD_KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
 import { DEFAULT_WEIGHTS } from '../../lib/seed';
-import { addNotice, deleteNotice, mailSender, saveSettings, useStore } from '../../lib/store';
+import { REPORT_GROUP_TITLE, REPORTS } from '../../lib/reports';
+import { addNotice, adminApi, deleteNotice, mailSender, saveSettings, useStore } from '../../lib/store';
 import type { MailSender } from '../../lib/store';
 import type { Settings, Targets, Weights } from '../../lib/types';
 import { MONTHS } from '../../lib/types';
@@ -40,6 +42,13 @@ export function InstitutionSettings() {
           <Field label="Tagline" className="span2"><Input value={s.institutionTagline} onChange={(v) => setS({ ...s, institutionTagline: v })} /></Field>
           <Field label="Academic year starts in"><select value={s.academicYearStartMonth} onChange={(e) => setS({ ...s, academicYearStartMonth: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</select></Field>
           <Field label="Seed money window"><select value={s.seedMoneyWindowOpen ? 'open' : 'closed'} onChange={(e) => setS({ ...s, seedMoneyWindowOpen: e.target.value === 'open' })}><option value="open">Open – accepting proposals</option><option value="closed">Closed for this quarter</option></select></Field>
+        </div>
+      </Panel>
+      <Panel title="Submission rules" size="wide">
+        <p className="note" style={{ marginTop: 0 }}>Rules checked when faculty submit. A change applies to new submissions; entries already submitted are not affected.</p>
+        <div className="grid">
+          <Field label="Seed money limit per proposal (₹)" hint="The most a seed money proposal may request"><NumberInput value={limitsOf(s).seedMoneyMax} min={1} max={SEED_MONEY_MAX_LIMIT} onChange={(v) => setS({ ...s, limits: { ...limitsOf(s), seedMoneyMax: v } })} /></Field>
+          <Field label="Full text of publications"><select value={limitsOf(s).pdfRequired ? 'required' : 'optional'} onChange={(e) => setS({ ...s, limits: { ...limitsOf(s), pdfRequired: e.target.value === 'required' } })}><option value="required">Required before submitting (books excepted)</option><option value="optional">Optional</option></select></Field>
         </div>
       </Panel>
       <Panel title="Record types" size="wide">
@@ -125,6 +134,101 @@ export function TargetSettings() {
         <div className="btn-row left"><button className="btn secondary sm" onClick={() => setS({ ...s, weights: { ...DEFAULT_WEIGHTS } })}>Restore default weights</button></div>
       </Panel>
       <div className="btn-row"><button className="btn ok" onClick={save}>Save targets & weights</button></div>
+    </>
+  );
+}
+
+/** Endorsement before approval (2026-12-01): which record types need the Head of Department and/or the Dean first, and who they are. */
+export function ApprovalStepsPage() {
+  const { s, setS, save, error } = useSettingsDraft();
+  const [people, setPeople] = useState<{ id: string; name: string; role: string; status: string; designation?: string }[]>([]);
+  useEffect(() => { adminApi<{ id: string; name: string; role: string; status: string; designation?: string }[]>('GET', '/office/users').then((u) => setPeople(u.filter((x) => x.role === 'management' && x.status === 'active'))).catch(() => {}); }, []);
+  const ap = s.approvals ?? {};
+  const steps = ap.steps ?? {};
+  const setStep = (k: EntityKind, step: EndorseStep, on: boolean) => {
+    const now = new Set(steps[k] ?? []); if (on) now.add(step); else now.delete(step);
+    setS({ ...s, approvals: { ...ap, steps: { ...steps, [k]: (['hod', 'dean'] as const).filter((x) => now.has(x)) } } });
+  };
+  const pick = (which: 'hods' | 'deans', unit: string, id: string) => setS({ ...s, approvals: { ...ap, [which]: { ...(ap[which] ?? {}), [unit]: id } } });
+  const chooser = (which: 'hods' | 'deans', unit: string) => (
+    <select value={ap[which]?.[unit] ?? ''} onChange={(e) => pick(which, unit, e.target.value)} aria-label={`${which === 'hods' ? 'Head of' : 'Dean of'} ${unit}`}>
+      <option value="">Nobody (step skipped)</option>
+      {people.map((p) => <option key={p.id} value={p.id}>{p.name}{p.designation ? ` · ${p.designation}` : ''}</option>)}
+    </select>
+  );
+  return (
+    <>
+      <PageTitle sub="Entries can be endorsed by the Head of Department, then the Dean, before the Office of Research approves them.">Approval Steps</PageTitle>
+      <Panel title="Which entries need endorsement" size="wide">
+        {error && <Alert kind="error">{error}</Alert>}
+        <p className="note" style={{ marginTop: 0 }}>For each kind of entry, choose who endorses it after the faculty member submits it. The Office of Research always gives the final approval. A step is skipped for a department or school with nobody named below.</p>
+        <div className="tbl-wrap"><table className="tbl">
+          <thead><tr><th>Entry</th><th>{ENDORSE_NAME.hod}</th><th>{ENDORSE_NAME.dean}</th></tr></thead>
+          <tbody>{RECORD_KINDS.filter((k) => kindOn(s, k)).map((k) => (
+            <tr key={k}><td>{ENTITY_LABEL[k]}</td>
+              {(['hod', 'dean'] as const).map((st) => <td key={st}><input type="checkbox" aria-label={`${ENTITY_LABEL[k]}: ${ENDORSE_NAME[st]}`} checked={(steps[k] ?? []).includes(st)} disabled={st === 'dean' && !s.schools?.length} onChange={(e) => setStep(k, st, e.target.checked)} /></td>)}</tr>
+          ))}</tbody>
+        </table></div>
+        {!s.schools?.length && <p className="note">Dean endorsement needs schools: add them under Institution &amp; Departments.</p>}
+      </Panel>
+      <Panel title="Heads of Department" size="wide">
+        <p className="note" style={{ marginTop: 0 }}>Choose a Top-Level Management account for each department. Add one under User Management if needed.</p>
+        <div className="grid">{s.departments.map((d) => <Field key={d} label={d}>{chooser('hods', d)}</Field>)}</div>
+      </Panel>
+      {!!s.schools?.length && (
+        <Panel title="Deans" size="wide">
+          <div className="grid">{s.schools.map((sc) => <Field key={sc.name} label={sc.name}>{chooser('deans', sc.name)}</Field>)}</div>
+        </Panel>
+      )}
+      <div className="btn-row"><button className="btn ok" onClick={save}>Save approval steps</button></div>
+    </>
+  );
+}
+
+/** Which reports the institution uses (2026-12-01): any of the standard reports can be switched off, and the NAAC and NIRF reports on. */
+export function ReportSettingsPage() {
+  const { s, setS, save, error, db } = useSettingsDraft();
+  const r = s.reports ?? {};
+  const hidden = new Set(r.hidden ?? []);
+  const setHidden = (ids: string[], off: boolean) => {
+    const next = new Set(hidden);
+    for (const id of ids) { if (off) next.add(id); else next.delete(id); }
+    setS({ ...s, reports: { ...r, hidden: [...next] } });
+  };
+  const groups = Object.keys(REPORT_GROUP_TITLE).filter((g) => kindOn(s, g as EntityKind));
+  return (
+    <>
+      <PageTitle sub="The reports your institution uses. Switched-off reports disappear from every report page; nothing is deleted.">Reports</PageTitle>
+      <Panel title="Accreditation reports" size="wide">
+        {error && <Alert kind="error">{error}</Alert>}
+        <p className="note" style={{ marginTop: 0 }}>Reports in the form the accreditation bodies ask for, built from approved records. Switched on, they appear under Reports for the Office of Research and Top-Level Management.</p>
+        <label className="check-row"><input type="checkbox" checked={r.naac === true} onChange={(e) => setS({ ...s, reports: { ...r, naac: e.target.checked } })} />
+          <span><b>NAAC Criterion III: Research</b> <span className="muted">· grants, papers and books per teacher, patents, events and awards, year-wise over five academic years</span></span></label>
+        <label className="check-row"><input type="checkbox" checked={r.nirf === true} onChange={(e) => setS({ ...s, reports: { ...r, nirf: e.target.checked } })} />
+          <span><b>NIRF: Research data</b> <span className="muted">· sponsored research and consultancy by financial year; patents and publications by calendar year</span></span></label>
+      </Panel>
+      {groups.map((g) => {
+        const defs = REPORTS.filter((d) => d.group === g && (!d.needsSchools || hasSchools(s)));
+        const on = defs.filter((d) => !hidden.has(d.id)).length;
+        return (
+          <Panel key={g} size="wide" title={<>{REPORT_GROUP_TITLE[g]} <span className="muted" style={{ fontWeight: 400 }}>· {on} of {defs.length} on</span></>}>
+            <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))' }}>
+              {defs.map((d) => (
+                <label key={d.id} className="check-row">
+                  <input type="checkbox" checked={!hidden.has(d.id)} onChange={(e) => setHidden([d.id], !e.target.checked)} />
+                  <span>{d.title} <span className="muted">· {d.mode === 'group' ? 'summary' : 'list'}</span></span>
+                </label>
+              ))}
+            </div>
+            <div className="btn-row left">
+              <button type="button" className="btn secondary sm" disabled={on === defs.length} onClick={() => setHidden(defs.map((d) => d.id), false)}>All on</button>
+              <button type="button" className="btn secondary sm" disabled={on === 0} onClick={() => setHidden(defs.map((d) => d.id), true)}>All off</button>
+            </div>
+          </Panel>
+        );
+      })}
+      <p className="note">{db.settings.reports?.hidden?.length ? `${db.settings.reports.hidden.length} reports are switched off now.` : 'All reports are on now.'}</p>
+      <div className="btn-row"><button className="btn ok" onClick={save}>Save reports</button></div>
     </>
   );
 }

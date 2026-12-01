@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { Alert, Field, Input, PageTitle, Panel, useToast } from '../../components/ui';
-import { API_BASE, changePassword, checkPasswordLink, finishSignIn, login, setPasswordFromLink, twoStepEnableAtSignIn, twoStepSetupAtSignIn, twoStepVerify, useStore } from '../../lib/store';
+import { API_BASE, changePassword, checkPasswordLink, finishSignIn, login, setPasswordFromLink, ssoProviders, ssoStart, twoStepEnableAtSignIn, twoStepSetupAtSignIn, twoStepVerify, useStore } from '../../lib/store';
 import type { TwoStepNeeded } from '../../lib/store';
 import { AppSetup, CodeStep, CodeInput, RecoveryCodes } from '../../components/TwoStep';
 import { SignedInDevices, TwoStepSettings } from './Security';
@@ -129,6 +129,13 @@ export function Login() {
   const pwRef = useRef<HTMLInputElement>(null);
   const [second, setSecond] = useState<TwoStepNeeded | null>(null); // the password was right; two-step sign-in comes next
   const [params] = useSearchParams();
+  const [sso, setSso] = useState({ google: false, microsoft: false });
+  useEffect(() => { ssoProviders().then(setSso).catch(() => {}); }, []);
+  // Back from university single sign-on: an error to show, or the authenticator code still to enter.
+  useEffect(() => {
+    const e = params.get('sso_error'); if (e) setError(e);
+    const t = params.get('twoStep'); if ((t === 'verify' || t === 'setup') && params.get('email')) setSecond({ twoStep: t, email: params.get('email')! });
+  }, [params]);
   // Signed in: each role lands on its own workspace ("/" renders it).
   if (user) return <Navigate to="/" replace />;
   if (second) return <AuthPage><div className="panel auth-card"><SecondStep need={second} onRestart={() => { setSecond(null); setPw(''); }} /></div></AuthPage>;
@@ -168,6 +175,14 @@ export function Login() {
           )}
           <button className="btn auth-submit" type="submit" disabled={busy}>{busy ? <><span className="spinner" aria-hidden /> Signing in…</> : 'Sign In'}</button>
         </form>
+        {(sso.google || sso.microsoft) && (
+          <div className="sso-box">
+            <p className="sso-or"><span>or use your university account</span></p>
+            {sso.google && <button type="button" className="btn secondary sso-btn" onClick={() => ssoStart('google', email)}>Continue with Google</button>}
+            {sso.microsoft && <button type="button" className="btn secondary sso-btn" onClick={() => ssoStart('microsoft', email)}>Continue with Microsoft</button>}
+            <p className="note" style={{ margin: '6px 0 0' }}>Works when your institution has turned it on for your university's Google Workspace or Microsoft 365.</p>
+          </div>
+        )}
         <div className="demo-list">
           <p className="eyebrow" style={{ fontSize: 12.5, marginBottom: 4 }}>Demo · sample accounts</p>
           {!DEMO_FILLS_PASSWORD && <p className="note" style={{ margin: '0 0 6px' }}>Choose an account, then enter the demo password given to you by the UniRise team.</p>}

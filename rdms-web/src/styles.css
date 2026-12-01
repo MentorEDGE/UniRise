@@ -2699,3 +2699,9 @@ fieldset { min-width: 0; }                       /* a fieldset otherwise grows t
 .device-list li { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; gap: 4px; justify-items: start; }
 .device-list .muted { font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 480px) { .recovery-codes { columns: 1; } }
+
+/* University single sign-on on the sign-in page (2026-12-01) */
+.sso-box { margin-top: 16px; display: grid; gap: 8px; }
+.sso-or { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted-fg); font-size: 13px; }
+.sso-or::before, .sso-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+.sso-btn { width: 100%; justify-content: center; }

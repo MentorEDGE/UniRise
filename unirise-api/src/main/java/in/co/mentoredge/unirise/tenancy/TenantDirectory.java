@@ -39,6 +39,17 @@ public class TenantDirectory {
 			.param("h", keyHash).query(this::map).optional();
 	}
 
+	/** A live key's id, name and scope (full, read or sync), for the request filter (2026-12-01). */
+	public record KeyInfo(long id, String name, String scope) {}
+
+	public Optional<KeyInfo> keyInfo(String keyHash) {
+		var k = control.sql("SELECT id, name, scope FROM institution_credential WHERE key_hash = :h AND revoked_at IS NULL").param("h", keyHash)
+			.query((r, n) -> new KeyInfo(r.getLong(1), r.getString(2), r.getString(3))).optional();
+		// When it was last used, for the Office's list of keys (at most one write a minute per key).
+		k.ifPresent(x -> control.sql("UPDATE institution_credential SET last_used_at = now() WHERE id = :id AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')").param("id", x.id()).update());
+		return k;
+	}
+
 	public record TokenHit(TenantInfo tenant, long userId) {}
 
 	/** A live token of the given kind; an invitation token is marked used by the caller. */

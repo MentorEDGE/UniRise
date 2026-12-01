@@ -116,5 +116,23 @@ public class DecisionMail {
 		});
 	}
 
+	/** Tells a Head of Department or Dean that an entry waits for their endorsement (2026-12-01). */
+	public void endorsementNeeded(long userId, String kind, String id, String recordName, String facultyName, String role) {
+		if (!on()) return;
+		var to = db.sql("SELECT email, name FROM app_user WHERE id = :u AND status = 'active' AND coalesce(created_by, '') <> :demo").param("u", userId).param("demo", DEMO)
+			.query((r, n) -> new String[] { r.getString(1), r.getString(2) }).optional();
+		if (to.isEmpty()) return;
+		String institution = directory.bySlug(TenantContext.require()).map(t -> directory.name(t.id())).orElse("your institution");
+		String label = Notifier.LABEL.getOrDefault(kind, "Entry"), site = mail.siteUrl().replaceAll("/+$", "");
+		String subject = "Endorsement needed: " + label.toLowerCase() + " " + id + " from " + clean(facultyName);
+		String body = "Dear " + clean(to.get()[1]) + ",\n\n" + clean(facultyName) + " has submitted a " + label.toLowerCase() + " that needs your endorsement as " + role + " before the Office of Research reviews it:\n\n"
+			+ "  " + label + " " + id + (recordName.isEmpty() ? "" : " " + clean(recordName)) + "\n\nEndorse it, or return it for changes, under Endorsements: " + site + "/#/endorsements\n\n";
+		long institutionId = directory.bySlug(TenantContext.require()).orElseThrow().id();
+		background.submit(() -> {
+			try { if (sender.send(institutionId, institution, to.get()[0], subject, body)) log.info("Endorsement email sent for {}", id); }
+			catch (RuntimeException e) { log.warn("Endorsement email for {} could not be sent: {}", id, e.getMessage()); }
+		});
+	}
+
 	private static String clean(String s) { return s == null ? "" : s.replaceAll("[\\p{Cntrl}]", " ").trim(); }
 }

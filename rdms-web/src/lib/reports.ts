@@ -5,6 +5,9 @@ import { ipIsGranted, ipTypeLabel } from './types';
 import { schoolOf } from './org';
 
 export interface Ctx { db: DB; byId: Map<string, Faculty> }
+
+/** The report groups, in menu order, with their page titles. */
+export const REPORT_GROUP_TITLE: Record<string, string> = { publications: 'Publication Reports', grants: 'Grant Reports', fdps: 'FDP Reports', conferences: 'Conference Reports', awards: 'Honours & Awards Reports', ipr: 'Intellectual Property Reports' };
 export interface ListCol { label: string; get: (r: AnyRecord, ctx: Ctx) => string | number; num?: boolean }
 export interface Measure { label: string; get: (rows: AnyRecord[], key: string, ctx: Ctx) => number; money?: boolean }
 

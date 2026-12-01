@@ -10,7 +10,7 @@ import type { AnyRecord, Conference, Fdp, Grant, Honour, IntellectualProperty, P
 import { AuthorTable, BlockedEntry, InvestigatorTable, SaveBar, selfAuthor, selfInvestigator, useEntry, validateInvestigators } from './entryKit';
 import type { Errors } from './entryKit';
 import { fileUrl } from '../../lib/store';
-import { listOf, withCurrent } from '../../lib/types';
+import { limitsOf, listOf, withCurrent } from '../../lib/types';
 
 /** The stored file of a field, where uploads are on. */
 const fileOf = (r: AnyRecord, field: string) => r.attachments?.find((a) => a.field === field);
@@ -55,7 +55,7 @@ export function PublicationEntry() {
     if (!r.authors.length) errs.authors = 'Add all authors.';
     else if (!r.authors.some((a) => a.code === r.facultyId)) errs.authors = 'You must be listed as one of the authors.';
     else if (r.authors.some((a) => !a.name.trim())) errs.authors = 'Every author needs a name.';
-    if (submit && r.entryType !== 'Book' && !r.pdfName) errs.pdf = 'Upload the full text before submitting (optional for books).';
+    if (submit && limitsOf(getDB().settings).pdfRequired && r.entryType !== 'Book' && !r.pdfName) errs.pdf = 'Upload the full text before submitting (optional for books).';
     return errs;
   });
   if (e.blocked) return <BlockedEntry msg={e.blocked} />;
@@ -117,7 +117,7 @@ export function PublicationEntry() {
           <AuthorTable value={r.authors} onChange={(v) => u({ authors: v })} error={x.authors} />
         </Panel>
         <Panel title="Full Text" size="wide">
-          <Field label="Upload full text" hint="PDF, Word or another document (optional for books), up to 10 MB. Larger files: contact the research office." error={x.pdf}>
+          <Field label="Upload full text" hint={`PDF, Word or another document${limitsOf(getDB().settings).pdfRequired ? ' (optional for books)' : ' (optional)'}, up to 10 MB. Larger files: contact the research office.`} error={x.pdf}>
             <FileName value={r.pdfName} onChange={(v) => u({ pdfName: v })} file={fileOf(r, 'pdfName')} onFile={(f) => e.attach('pdfName', f)} />
           </Field>
           <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
@@ -238,7 +238,8 @@ export function SeedMoneyEntry() {
     required(errs, 'title', r.title.trim(), 'Title of the project');
     required(errs, 'abstract', r.abstract.trim(), 'Abstract');
     if (r.requestedAmount <= 0) errs.requestedAmount = 'Enter the requested amount.';
-    if (r.requestedAmount > 500000) errs.requestedAmount = 'Seed money is limited to ₹5,00,000 per proposal.';
+    const max = limitsOf(getDB().settings).seedMoneyMax;
+    if (r.requestedAmount > max) errs.requestedAmount = `Seed money is limited to ₹${max.toLocaleString('en-IN')} per proposal.`;
     validateInvestigators(r.investigators, r.facultyId, errs);
     return errs;
   });
@@ -257,7 +258,7 @@ export function SeedMoneyEntry() {
             <Field label="Applied Date"><input type="text" readOnly value={r.appliedDate.split('-').reverse().join('/')} /></Field>
             <Field label="Category Applied"><Select value={r.category} onChange={(v) => u({ category: v })} options={['Faculty', 'Student']} /></Field>
             <Field label="Title of the Project" required error={x.title} className="span2"><TextArea value={r.title} onChange={(v) => u({ title: v })} /></Field>
-            <Field label="Requested Amount (₹)" required error={x.requestedAmount}><NumberInput value={r.requestedAmount} onChange={(v) => u({ requestedAmount: v })} min={0} /></Field>
+            <Field label="Requested Amount (₹)" required error={x.requestedAmount} hint={`Up to ₹${limitsOf(db.settings).seedMoneyMax.toLocaleString('en-IN')}`}><NumberInput value={r.requestedAmount} onChange={(v) => u({ requestedAmount: v })} min={0} /></Field>
             <Field label="Abstract" required error={x.abstract} className="span3"><TextArea value={r.abstract} onChange={(v) => u({ abstract: v })} rows={4} /></Field>
           </div>
         </Panel>

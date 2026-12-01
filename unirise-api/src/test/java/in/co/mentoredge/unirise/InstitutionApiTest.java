@@ -253,6 +253,45 @@ class InstitutionApiTest {
 		settings.put("features", Map.of("seedMoney", true));
 		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
 
+		// The Office's submission rules (G31, 2026-12-01): the seed money limit and whether a publication needs its full text.
+		@SuppressWarnings("unchecked") Map<String, Object> limits = (Map<String, Object>) settings.get("limits");
+		assertEquals(500000, ((Number) limits.get("seedMoneyMax")).intValue(), "default limit");
+		assertEquals(true, limits.get("pdfRequired"), "full text required by default");
+		settings.put("seedMoneyWindowOpen", true);
+		String seed = "{\"record\":{\"title\":\"S\",\"abstract\":\"A\",\"category\":\"Faculty\",\"requestedAmount\":600000,\"appliedDate\":\"2026-12-01\",\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1002\",\"name\":\"B\",\"role\":\"PI\",\"sharePct\":100}]},\"submit\":true}";
+		String paper = "{\"record\":{\"entryType\":\"Journal Article\",\"title\":\"No full text\",\"venue\":\"J\",\"year\":2025,\"authors\":[{\"kind\":\"Faculty\",\"code\":\"EMP1002\",\"name\":\"B\"}]},\"submit\":true}";
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+		String tooMuch = api.call("POST", "/api/records/seedMoney", b, seed).body();
+		assertTrue(tooMuch.contains("between ₹1 and ₹5,00,000"), tooMuch);
+		String noText = api.call("POST", "/api/records/publications", b, paper).body();
+		assertTrue(noText.contains("Upload the full text"), noText);
+		settings.put("limits", Map.of("seedMoneyMax", 0, "pdfRequired", true));
+		assertTrue(api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).body().contains("seed money limit must be between"));
+		settings.put("limits", Map.of("seedMoneyMax", 750000, "pdfRequired", false));
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+		assertTrue(api.call("GET", "/api/data", b, null).body().contains("\"seedMoneyMax\":750000"), "faculty see the new limit");
+		var okSeed = api.call("POST", "/api/records/seedMoney", b, seed);
+		assertEquals(200, okSeed.statusCode(), okSeed.body());
+		assertTrue(api.call("POST", "/api/records/seedMoney", b, seed.replace("600000", "750001")).body().contains("between ₹1 and ₹7,50,000"));
+		var okPaper = api.call("POST", "/api/records/publications", b, paper);
+		assertEquals(200, okPaper.statusCode(), okPaper.body());
+		settings.remove("limits"); // an older client that does not send the rules keeps them
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+		assertTrue(api.call("GET", "/api/data", b, null).body().contains("\"seedMoneyMax\":750000"));
+		settings.put("seedMoneyWindowOpen", false);
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+
+		// Reports per institution (G32, 2026-12-01): reports switched off, NAAC and NIRF switched on; only valid ids are kept.
+		@SuppressWarnings("unchecked") Map<String, Object> reports = (Map<String, Object>) settings.get("reports");
+		assertEquals(Map.of("hidden", List.of(), "naac", false, "nirf", false), reports, "by default every report is on and accreditation reports are off");
+		settings.put("reports", Map.of("hidden", List.of("pub-oa", "pub-oa", "Bad Id!", "grt-all"), "naac", true, "nirf", "yes"));
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+		String slice = api.call("GET", "/api/data", dean, null).body();
+		assertTrue(slice.contains("\"reports\":{\"hidden\":[\"pub-oa\",\"grt-all\"],\"naac\":true,\"nirf\":false}"), slice.replaceAll("(?s).*(\"reports\":\\{[^}]*\\}).*", "$1"));
+		settings.remove("reports"); // an older client that does not send them keeps them
+		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
+		assertTrue(api.call("GET", "/api/data", b, null).body().contains("\"naac\":true"));
+
 		// Schools of a university: every department in exactly one school; the data slice carries them to every role.
 		var half = depts.size() / 2;
 		var schools = List.of(Map.of("name", "School of One", "departments", depts.subList(0, half)), Map.of("name", "School of Two", "departments", depts.subList(half, depts.size())));

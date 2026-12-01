@@ -7,7 +7,7 @@ import { fmtDate } from '../../lib/analytics';
 import { ENTITIES, listColumns } from '../../lib/entities';
 import { adminApi, mailSender, reloadData, useStore } from '../../lib/store';
 import type { AnyRecord, Biodata, DB, EntityKind, Faculty, Grant, HistoryItem, ProfileChange, SeedMoney, Status } from '../../lib/types';
-import { DECISION_ACTIONS, ENTITY_LABEL, GRANT_OUTCOMES, STATUS_LABEL, customFieldsOf, customText, isAwaitingOffice, listOf, statusLabel } from '../../lib/types';
+import { DECISION_ACTIONS, ENTITY_LABEL, GRANT_OUTCOMES, STATUS_LABEL, customFieldsOf, customText, isAwaitingOffice, listOf, statusLabel, ENDORSE_NAME, pendingEndorsement } from '../../lib/types';
 import { Conversation, ProgressTracker } from '../../components/workflow';
 import { hasSchools, inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
 
@@ -124,7 +124,7 @@ export function AdminApprovals() {
 }
 
 /** Approve / return / reject buttons with a required comment for the last two. */
-export function Decide({ path, onDone, extra, label }: { path: string; onDone: () => void; extra?: () => Record<string, unknown>; label: string }) {
+export function Decide({ path, onDone, extra, label, approveBlocked }: { path: string; onDone: () => void; extra?: () => Record<string, unknown>; label: string; approveBlocked?: boolean }) {
   const toast = useToast();
   const [remark, setRemark] = useState('');
   const [error, setError] = useState('');
@@ -144,7 +144,7 @@ export function Decide({ path, onDone, extra, label }: { path: string; onDone: (
       {error && <Alert kind="error">{error}</Alert>}
       <Field label="Comment to the faculty member" hint="Required when requesting changes or rejecting. Only the faculty member and the Office of Research see it."><TextArea value={remark} onChange={setRemark} /></Field>
       <div className="btn-row">
-        <button className="btn ok" disabled={busy} onClick={() => decide('Approved')}>Approve</button>
+        <button className="btn ok" disabled={busy || approveBlocked} title={approveBlocked ? 'Waiting for endorsement' : undefined} onClick={() => decide('Approved')}>Approve</button>
         <button className="btn warn" disabled={busy} onClick={() => decide('Rework')}>Request changes</button>
         <button className="btn danger" disabled={busy} onClick={() => decide('Rejected')}>Reject</button>
       </div>
@@ -173,6 +173,7 @@ function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: strin
   const [sanction, setSanction] = useState(kind === 'seedMoney' ? (r as SeedMoney).requestedAmount : 0);
   const base = '/office/approvals';
   const live = useStartReview(r.status === 'Submitted' ? `${base}/${kind}/${encodeURIComponent(r.id)}/start` : '', r);
+  const waiting = isAwaitingOffice(r.status) && owner ? pendingEndorsement(db.settings, kind, owner.department, live.history) : null;
   return (
     <Modal title={<>{cfg.label} {r.id} <span style={{ marginLeft: 8 }}><StatusBadge status={live.status} history={live.history} /></span></>} onClose={onClose}>
       <ProgressTracker status={live.status} history={live.history} />
@@ -186,10 +187,11 @@ function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: strin
       {isAwaitingOffice(r.status) && (
         <div className="panel" style={{ marginTop: 12 }}>
           <h3 className="panel-title">Review</h3>
+          {waiting && <Alert kind="info">Waiting for endorsement by the <b>{ENDORSE_NAME[waiting.step]}</b>. You can approve it after that, or request changes now.</Alert>}
           {kind === 'seedMoney' && (
             <Field label="Sanctioned amount (₹)" hint={`Requested ₹${(r as SeedMoney).requestedAmount.toLocaleString('en-IN')}`}><NumberInput value={sanction} onChange={setSanction} min={0} /></Field>
           )}
-          <Decide path={`${base}/${kind}/${encodeURIComponent(r.id)}/review`} label={`${cfg.label} ${r.id}`} extra={() => (kind === 'seedMoney' ? { sanctionedAmount: sanction } : {})} onDone={onDone} />
+          <Decide path={`${base}/${kind}/${encodeURIComponent(r.id)}/review`} label={`${cfg.label} ${r.id}`} extra={() => (kind === 'seedMoney' ? { sanctionedAmount: sanction } : {})} onDone={onDone} approveBlocked={!!waiting} />
         </div>
       )}
       {kind === 'grants' && r.status === 'Approved' && <GrantOutcome path={`${base}/grants/${encodeURIComponent(r.id)}/outcome`} g={r as Grant} onDone={onDone} />}
@@ -445,7 +447,7 @@ export function AdminAudit() {
       <Panel size="wide">
         {audit.error && <Alert kind="error">{audit.error}</Alert>}
         <DataTable rows={audit.data ?? []} rowKey={(r) => String(r.id)} exportName="platform_audit" pageSize={25} columns={[
-          { key: 'at', label: 'When', value: (r) => r.at, render: (r) => `${fmtDate(r.at)} ${r.at.slice(11, 16)}` },
+          { key: 'at', label: 'When', value: (r) => r.at, render: (r) => new Date(r.at).toLocaleString('en-IN', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }).replace(',', '') }, // local time, not UTC
           { key: 'who', label: 'By', value: (r) => r.actorName ?? '—' },
           { key: 'action', label: 'Action', value: (r) => r.action },
           { key: 'target', label: 'Target', value: (r) => r.target ?? '' },

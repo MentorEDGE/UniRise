@@ -29,7 +29,7 @@ public class AccessService {
 
 	/** The caller, read fresh on every request so a suspended account or a changed role takes effect at once. */
 	public Actor actor(HttpServletRequest req) {
-		if (req.getAttribute("service") != null) return Actor.serviceActor();
+		if (req.getAttribute("service") != null) return "full".equals(req.getAttribute("keyScope")) ? Actor.serviceActor() : Actor.serviceActor((String) req.getAttribute("keyName"));
 		Long uid = (Long) req.getAttribute("userId");
 		if (uid == null) throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
 		// A faculty account whose profile is marked as former faculty (G35) can no longer act, even with a live session.

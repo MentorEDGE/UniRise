@@ -60,6 +60,7 @@ public class Profiles {
 
 	private final Notifier notifier;
 	private final DecisionMail decisionMail;
+	@org.springframework.beans.factory.annotation.Autowired private Webhooks webhooks;
 
 	public Profiles(@Qualifier("tenantJdbc") JdbcClient db, Records records, InstitutionSettings settings, Notifier notifier, DecisionMail decisionMail) {
 		this.notifier = notifier;
@@ -110,12 +111,19 @@ public class Profiles {
 			if (!joining.isEmpty() && exitDate.compareTo(joining) < 0) throw invalid("The last working day cannot be before the joining date.");
 		}
 		if (!validPhone(Json.str(in.get("phone"), 20))) throw invalid(PHONE_RULE);
-		db.sql("""
-			UPDATE researcher SET title = :t, name = :n, designation = :d, department = :dep, email = :e, phone = :p, joining_date = :j, orcid = :o, scopus_id = :s,
-			active = :a, exit_reason = :er, exit_date = :ed WHERE employee_id = :code""")
-			.param("t", Json.str(in.get("title"), 10)).param("n", name).param("d", Json.str(in.get("designation"), 100)).param("dep", department)
-			.param("e", Json.str(in.get("email"), 200).trim()).param("p", Json.str(in.get("phone"), 20)).param("j", joining).param("o", Json.str(in.get("orcid"), 19))
-			.param("s", Json.str(in.get("scopusId"), 20)).param("a", active).param("er", exitReason).param("ed", exitDate).param("code", current.get("id")).update();
+		// A blank ORCID or Scopus ID is stored as none: the uniqueness rules apply only to real IDs (two faculty without one
+		// used to clash, 2026-12-01).
+		String orcid = Json.str(in.get("orcid"), 19).trim(), scopus = Json.str(in.get("scopusId"), 20).trim();
+		try {
+			db.sql("""
+				UPDATE researcher SET title = :t, name = :n, designation = :d, department = :dep, email = :e, phone = :p, joining_date = :j, orcid = :o, scopus_id = :s,
+				active = :a, exit_reason = :er, exit_date = :ed WHERE employee_id = :code""")
+				.param("t", Json.str(in.get("title"), 10)).param("n", name).param("d", Json.str(in.get("designation"), 100)).param("dep", department)
+				.param("e", Json.str(in.get("email"), 200).trim()).param("p", Json.str(in.get("phone"), 20)).param("j", joining).param("o", orcid.isEmpty() ? null : orcid)
+				.param("s", scopus.isEmpty() ? null : scopus).param("a", active).param("er", exitReason).param("ed", exitDate).param("code", current.get("id")).update();
+		} catch (org.springframework.dao.DuplicateKeyException e) {
+			throw invalid(String.valueOf(e.getMessage()).contains("scopus") ? "This Scopus ID is already on another faculty profile." : "This ORCID is already on another faculty profile.");
+		}
 	}
 
 	static final String PHONE_RULE = "Enter a valid phone number (digits, spaces, + and -, 7 to 15 characters).";
@@ -312,6 +320,7 @@ public class Profiles {
 			records.event(id, at, a.name(), "Rework".equals(prevStatus) ? "Resubmitted" : "Submitted", null);
 			notifier.office(("Rework".equals(prevStatus) ? "Resubmitted: " : "New submission: ") + "profile update " + id, a.name() + " changed: " + String.join(", ", changed), "/approvals?view=awaiting&kind=profiles");
 			decisionMail.submitted("profiles", id, "", a.name(), "Rework".equals(prevStatus), "Changed: " + String.join(", ", changed));
+			webhooks.fire("profile.submitted", Json.of("profileChangeId", id, "changed", changed));
 		}
 		return id;
 	}
@@ -343,6 +352,8 @@ public class Profiles {
 		notifier.faculty(code, (decision.equals("Approved") ? "Approved: " : decision.equals("Rework") ? "Changes requested: " : "Not approved: ") + "profile update " + id,
 			decision.equals("Approved") ? "Your profile now shows the update." : note, decision.equals("Approved") ? "/my-profile" : "/submissions");
 		decisionMail.decided(code, "profiles", id, "", decision, note); // emailed like entry decisions
+		webhooks.fire("Approved".equals(decision) ? "profile.approved" : "Rework".equals(decision) ? "profile.changes_requested" : "profile.rejected",
+			Json.of("profileChangeId", id, "facultyId", code, "status", decision, "remark", note == null ? "" : note));
 		if (!decision.equals("Approved")) return;
 		Map<String, Object> bio = new LinkedHashMap<>(Json.obj(c.get("biodata")));
 		bio.put("updatedAt", at);

@@ -4,9 +4,8 @@
  * actor's own institution database, so nothing here can reach another institution.
  */
 import type {
-  AnyRecord, Author, Biodata, Course, Engagement, HistoryItem, MediaItem, ProfileLinks, Supervisee, DB, EntityKind, Faculty, Grant, Investigator, FileRef, Notice, ProfileChange, Publication, School, Settings, Status,
-} from './types';
-import { EXIT_REASONS, PROFILE_LINKS, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount } from './types';
+  AnyRecord, Author, Biodata, Course, Engagement, HistoryItem, MediaItem, ProfileLinks, Supervisee, DB, EntityKind, Faculty, Grant, Investigator, FileRef, Notice, ProfileChange, Publication, School, Settings, Status, Limits, ReportSettings } from './types';
+import { EXIT_REASONS, PROFILE_LINKS, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
 import type { IntellectualProperty } from './types';
 
 /** 'office' is the Office of Research acting on one institution's database (record approvals only). */
@@ -143,13 +142,14 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
       const dup = db.publications.find((x) => x.id !== r.id && x.doi.trim().toLowerCase() === doi);
       if (dup) throw invalid(`This DOI is already entered as ${dup.id}. Ask the owner to add you as an author instead.`);
     }
-    if (submit && p.entryType !== 'Book' && !p.pdfName) throw invalid('Upload the full text before submitting (optional for books).');
+    if (submit && limitsOf(db.settings).pdfRequired && p.entryType !== 'Book' && !p.pdfName) throw invalid('Upload the full text before submitting (optional for books).');
   }
   if (kind === 'grants' || kind === 'seedMoney') {
     const g = r as Grant;
     need(g.title, 'Title');
     if (kind === 'grants') { need(g.agency, 'Grant agency'); if (g.appliedAmount <= 0) throw invalid('Enter the applied amount.'); }
-    if (kind === 'seedMoney' && ((r as unknown as { requestedAmount: number }).requestedAmount <= 0 || (r as unknown as { requestedAmount: number }).requestedAmount > 500000)) throw invalid('Requested amount must be between ₹1 and ₹5,00,000.');
+    const seedMax = limitsOf(db.settings).seedMoneyMax;
+    if (kind === 'seedMoney' && ((r as unknown as { requestedAmount: number }).requestedAmount <= 0 || (r as unknown as { requestedAmount: number }).requestedAmount > seedMax)) throw invalid(`Requested amount must be between ₹1 and ₹${seedMax.toLocaleString('en-IN')}.`);
     const inv = g.investigators;
     if (!inv.some((i) => i.code === r.facultyId)) throw invalid('You must be one of the investigators.');
     if (inv.reduce((a, x) => a + x.sharePct, 0) !== 100) throw invalid('Investigator shares must add up to 100%.');
@@ -515,6 +515,19 @@ export function cleanSchools(input: unknown, departments: string[]): School[] {
   return schools.map((sc) => ({ name: sc.name, departments: departments.filter((d) => sc.departments.includes(d)) })); // departments in the institution's order
 }
 
+/** The Office's submission rules, checked as the server does (InstitutionController.limits). */
+export function cleanLimits(l: Settings['limits']): Limits {
+  const max = Math.round(num(l?.seedMoneyMax ?? DEFAULT_LIMITS.seedMoneyMax));
+  if (!(max >= 1 && max <= SEED_MONEY_MAX_LIMIT)) throw invalid('The seed money limit must be between ₹1 and ₹10,00,00,000.');
+  return { seedMoneyMax: max, pdfRequired: l?.pdfRequired !== false };
+}
+
+/** Reports switched off and accreditation reports switched on, checked as the server does (InstitutionController.reports). */
+export function cleanReports(r: Settings['reports']): ReportSettings {
+  const hidden = [...new Set(list(r?.hidden as unknown, 500, (x) => x as unknown).map((x) => str(x, 80)).filter((x) => /^[a-z0-9-]{1,80}$/.test(x)))];
+  return { hidden, naac: r?.naac === true, nirf: r?.nirf === true };
+}
+
 export function saveSettings(db: DB, actor: Actor, s: Settings) {
   requireOffice(actor); // institution settings and notices are not managed by Top-Level Management
   if (!str(s.institutionName).trim()) throw invalid('Institution name is required.');
@@ -528,6 +541,9 @@ export function saveSettings(db: DB, actor: Actor, s: Settings) {
     institutionName: str(s.institutionName, 200).trim(), institutionTagline: str(s.institutionTagline, 200), departments, ...(schools.length ? { schools } : {}),
     academicYearStartMonth: Math.min(12, Math.max(1, Math.round(num(s.academicYearStartMonth)) || 6)), seedMoneyWindowOpen: s.seedMoneyWindowOpen === true,
     targets: nums(s.targets, db.settings.targets), weights: nums(s.weights, db.settings.weights),
+    limits: cleanLimits(s.limits),
+    reports: cleanReports(s.reports),
+    approvals: s.approvals ?? db.settings.approvals,
   };
 }
 

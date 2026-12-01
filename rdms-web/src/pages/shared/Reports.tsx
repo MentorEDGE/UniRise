@@ -1,14 +1,14 @@
 import { useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Alert, DataTable, Field, Input, PageTitle, Panel, Select } from '../../components/ui';
+import { Alert, DataTable, Field, Input, PageTitle, Panel, Select, useToast } from '../../components/ui';
 import type { Column } from '../../components/ui';
 import { downloadCsv } from '../../lib/csv';
 import { academicYearRange, dateOf, facultyStats, fmtDate, forAnalysis, inr, lakh, uniqueCounts } from '../../lib/analytics';
-import { REPORTS, runReport } from '../../lib/reports';
+import { REPORT_GROUP_TITLE, REPORTS, runReport } from '../../lib/reports';
 import type { ReportDef } from '../../lib/reports';
-import { creditedFaculty, useStore } from '../../lib/store';
+import { creditedFaculty, downloadPdf, useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
-import { STATUS_LABEL, STATUSES, ipTypeLabel } from '../../lib/types';
+import { STATUS_LABEL, STATUSES, ipTypeLabel, reportOn } from '../../lib/types';
 import { useAnalyticsFilter } from '../mgmt/filters';
 import { listColumns } from '../../lib/entities';
 import { RecordDetail } from './RecordDetail';
@@ -16,7 +16,7 @@ import { focusMatcher, RecordInsights } from '../../components/insights';
 import type { Focus } from '../../components/insights';
 import { departmentsIn, hasSchools, inUnit, schoolOf, unitFieldLabel, unitLabel, unitOptions } from '../../lib/org';
 
-const GROUP_TITLE: Record<string, string> = { publications: 'Publication Reports', grants: 'Grant Reports', fdps: 'FDP Reports', conferences: 'Conference Reports', awards: 'Honours & Awards Reports', ipr: 'Intellectual Property Reports' };
+const GROUP_TITLE = REPORT_GROUP_TITLE;
 
 const NOUN: Partial<Record<EntityKind, string>> = { publications: 'publication', grants: 'grant proposal', fdps: 'programme', conferences: 'conference', awards: 'honour or award', ipr: 'IP record', seedMoney: 'application' };
 /** One line under each report's name saying what it shows. */
@@ -29,12 +29,15 @@ export function ReportsPage() {
   const { group = 'publications' } = useParams();
   const { db, user } = useStore();
   const [params, setParams] = useSearchParams();
-  const defs = REPORTS.filter((r) => r.group === group && (!r.needsSchools || hasSchools(db.settings)));
+  // Reports the Office has switched off are not listed (2026-12-01).
+  const defs = REPORTS.filter((r) => r.group === group && (!r.needsSchools || hasSchools(db.settings)) && reportOn(db.settings, r.id));
   // The first report opens straight away; choosing another keeps it in the URL.
   const def = defs.find((d) => d.id === params.get('r')) ?? defs.find((d) => d.mode === 'group') ?? defs[0];
   const isFaculty = user?.role === 'faculty';
   const [form, setForm] = useState({ from: '', to: '', dept: '', emp: '', status: 'Approved' });
   const [applied, setApplied] = useState(form);
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
 
   const result = useMemo(() => {
     if (!def) return null;
@@ -55,7 +58,20 @@ export function ReportsPage() {
   }, [def, db, applied, isFaculty, user]);
 
   if (!GROUP_TITLE[group]) return <Panel><Alert kind="error">Unknown report group.</Alert></Panel>;
+  if (!defs.length) return <><PageTitle>{GROUP_TITLE[group]}</PageTitle><Panel><Alert kind="info">Your institution has switched off these reports. The Office of Research can turn them on under Institution → Reports.</Alert></Panel></>;
   const fmtCell = (v: string | number, i: number) => (result!.money[i] && typeof v === 'number' ? inr(v) : typeof v === 'number' ? v.toLocaleString('en-IN') : v);
+  /** The same table as a PDF, with what was chosen in the filters under the title. */
+  const pdf = async () => {
+    if (!def || !result) return;
+    const q = applied;
+    const parts = [isFaculty ? 'My entries' : q.status ? `${STATUS_LABEL[q.status as keyof typeof STATUS_LABEL] ?? q.status} entries` : 'All statuses',
+      q.from || q.to ? `${q.from ? fmtDate(q.from) : 'the start'} to ${q.to ? fmtDate(q.to) : 'today'}` : 'all dates', q.dept ? unitLabel(q.dept) : '', q.emp ? `employee ${q.emp.trim()}` : ''].filter(Boolean);
+    setBusy(true);
+    try {
+      await downloadPdf(`${GROUP_TITLE[group]}: ${def.title}`, parts.join(' · '), [{ header: result.header, rows: result.rows.map((r) => r.map((v, i) => fmtCell(v, i))), total: result.total?.map((v, i) => fmtCell(v, i)), numeric: result.numeric }],
+        def.mode === 'group' ? ['A record with several internal authors appears under each of them; the total counts it once.'] : []);
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+  };
   const cols: Column<(string | number)[]>[] = result ? result.header.map((h, i) => ({ key: String(i), label: h, num: result.numeric[i], value: (r) => r[i], render: (r) => fmtCell(r[i], i) })) : [];
   return (
     <>
@@ -90,6 +106,7 @@ export function ReportsPage() {
             <div className="span4 btn-row search-actions">
               <button className="btn" type="submit">View</button>
               <button className="btn secondary" type="button" onClick={() => downloadCsv(def.title, result.header, result.total ? [...result.rows, result.total] : result.rows)} disabled={!result.rows.length}>Export CSV</button>
+              <button className="btn secondary" type="button" onClick={() => void pdf()} disabled={!result.rows.length || busy}>{busy ? 'Making PDF…' : 'Download PDF'}</button>
               <button className="btn secondary" type="button" onClick={() => window.print()}>Print</button>
             </div>
           </form>
@@ -150,12 +167,42 @@ export function AnnualReport() {
   const depts = departmentsIn(db.settings, filter.department) ?? db.settings.departments;
   const byId = new Map(db.faculty.map((f) => [f.id, f]));
   const all = uniqueCounts(db, filter);
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  /** The report as a PDF: the summary table, each list as a numbered table, and the faculty-wise summary (2026-12-01). */
+  const pdf = async () => {
+    const schools = hasSchools(db.settings);
+    const counts = (u: ReturnType<typeof uniqueCounts>, facultyCount: number) => [facultyCount, u.pubs.length, u.pubs.filter((p) => p.quartile === 'Q1' || p.quartile === 'Q2').length, u.grants.length, lakh(u.sanctionedAmount), lakh(u.seedAmount), `${u.fdps.length} (${u.fdpHours})`, u.confs.length, u.awards.length];
+    const list = (heading: string, items: string[]) => ({ heading, header: ['#', 'Item'], rows: items.map((x, i) => [i + 1, x]), numeric: [true, false] });
+    const stats = facultyStats(db, filter).sort((a, b) => a.faculty.department.localeCompare(b.faculty.department) || a.faculty.name.localeCompare(b.faculty.name));
+    setBusy(true);
+    try {
+      await downloadPdf(`Annual Activity Report${ay === 'all' ? '' : ` ${ay}`}`, `${ay === 'all' ? 'All years' : `Academic Year ${ay}`}${filter.department ? ` · ${unitLabel(filter.department)}` : ''}${range.from ? ` · ${fmtDate(range.from)} to ${fmtDate(range.to)}` : ''} · approved entries only`, [
+        { heading: 'Summary', header: ['Department', ...(schools ? ['School'] : []), 'Faculty', 'Publications', 'Q1+Q2', 'Grant proposals', 'Sanctioned', 'Seed money', 'FDPs (hours)', 'Conferences', 'Honours'],
+          rows: depts.map((d) => [d, ...(schools ? [schoolOf(db.settings, d)] : []), ...counts(uniqueCounts(db, { ...filter, department: d }), db.faculty.filter((f) => f.active && f.department === d).length)]),
+          total: depts.length > 1 ? [`${filter.department ? unitLabel(filter.department) : 'Institution'} (unique)`, ...(schools ? [''] : []), ...counts(all, db.faculty.filter((f) => f.active && inUnit(db.settings, filter.department, f.department)).length)] : undefined,
+          numeric: [false, ...(schools ? [false] : []), true, true, true, true, true, true, true, true, true] },
+        list(`Sanctioned research grants (${all.sanctioned.length})`, all.sanctioned.map((g) => `“${g.title}” — ${g.agency}; PI ${g.investigators.find((i) => i.role === 'PI')?.name ?? ''}; ${inr(g.sanctionedAmount)} sanctioned (${g.outcome})`)),
+        list('Journal publications in Q1 / Q2 journals', all.pubs.filter((p) => p.quartile === 'Q1' || p.quartile === 'Q2').map((p) => `${p.authors.map((a) => a.name).join(', ')}. “${p.title}”, ${p.venue} (${p.quartile}), ${p.month} ${p.year}.`)),
+        list('Programmes organised and invited talks', [...all.fdps.filter((f) => f.role !== 'Attended').map((f) => `${f.role}: ${f.programmeType} “${f.title}” — ${byId.get(f.facultyId)?.name}, ${fmtDate(f.fromDate)}`),
+          ...all.confs.filter((c) => c.participation === 'Invited Talk / Keynote' || c.participation === 'Organised').map((c) => `${c.participation}: ${c.conferenceName} — ${byId.get(c.facultyId)?.name}, ${c.venue}, ${fmtDate(c.fromDate)}`)]),
+        list('Honours & Awards', [...all.awards.map((a) => `${a.title} — ${byId.get(a.facultyId)?.name}; conferred by ${a.awardedBy} (${a.level}), ${fmtDate(a.awardDate)}`), ...all.confs.filter((c) => c.award).map((c) => `${c.award} — ${byId.get(c.facultyId)?.name}, ${c.conferenceName}`)]),
+        list(`Intellectual Property (${all.ipr.length})`, [...all.ipr].sort((a, z) => a.filingDate.localeCompare(z.filingDate)).map((x) => `${ipTypeLabel(x)} (${x.stage}): “${x.title}” — ${byId.get(x.facultyId)?.name}; ${x.office}, application / registration no. ${x.applicationNumber}, filed ${fmtDate(x.filingDate)}`)),
+        { heading: 'Faculty-wise summary', header: ['Faculty', 'Department', 'Pubs', 'Grants', 'FDP h', 'Conf.', 'Awards', 'Score'],
+          rows: stats.map((x) => [`${x.faculty.title} ${x.faculty.name}`, x.faculty.department, x.publications, `${x.grantsApplied}${x.grantsSanctioned ? ` (${x.grantsSanctioned})` : ''}`, x.fdpHours, x.conferences, x.awards, x.score]),
+          numeric: [false, false, true, true, true, true, true, true] },
+      ]);
+    } catch (e) { toast((e as Error).message); } finally { setBusy(false); }
+  };
   return (
     <>
       <PageTitle sub="A printable summary of the academic year, by department, from approved records.">Annual Activity Report</PageTitle>
       <div className="panel wide no-print" style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10, alignItems: 'end' }}>
         {bar}
-        <button className="btn" onClick={() => window.print()}>Print / Save as PDF</button>
+        <div className="btn-row" style={{ marginTop: 0 }}>
+          <button className="btn" disabled={busy} onClick={() => void pdf()}>{busy ? 'Making PDF…' : 'Download PDF'}</button>
+          <button className="btn secondary" onClick={() => window.print()}>Print</button>
+        </div>
       </div>
       <article className="cv report">
         <h1>{db.settings.institutionName}</h1>

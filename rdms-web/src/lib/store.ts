@@ -90,6 +90,31 @@ async function api<T = unknown>(method: string, path: string, body?: unknown): P
 }
 export const adminApi = api;
 
+/** One table of a PDF report: cells already formatted as shown on screen (₹, dates). */
+export interface PdfSection { heading?: string; note?: string; header: string[]; rows: (string | number)[][]; total?: (string | number)[]; numeric?: boolean[] }
+
+/** Downloads a report as a PDF laid out by the server (letterhead, page numbers) (2026-12-01). Throws with the message to show. */
+export async function downloadPdf(title: string, subtitle: string, sections: PdfSection[], notes: string[] = []) {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}/api/pdf/report`, {
+      method: 'POST', credentials: CREDENTIALS, headers: { 'X-RDMS': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title, subtitle, sections, notes }),
+    });
+  } catch {
+    throw new ApiError(0, UNREACHABLE);
+  }
+  if (!res.ok) {
+    const data = await res.json().catch(() => null);
+    throw new ApiError(res.status, (data as { error?: string } | null)?.error ?? (res.status >= 502 ? UNREACHABLE : 'The PDF could not be made. Try again.'));
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(await res.blob());
+  a.download = `${title.replace(/[^\w-]+/g, '_')}_${new Date().toISOString().slice(0, 10)}.pdf`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
 /** Each CSV export is recorded in the institution's audit log (2026-11-24); never blocks or fails the download. */
 export const reportExport = (name: string, rows: number) => { if (snapshot.user) api('POST', '/audit/export', { name, rows }).catch(() => {}); };
 
@@ -146,6 +171,17 @@ export async function bootstrap() {
 type SessionBody = { user: User; institution: Institution | null };
 /** The password was right, and the account uses two-step sign-in: 'verify' asks for a code, 'setup' sets up the app first. */
 export interface TwoStepNeeded { twoStep: 'verify' | 'setup'; email: string }
+
+/** University single sign-on (2026-12-01): which providers this server offers, and the way out to one. */
+export const ssoProviders = () => api<{ google: boolean; microsoft: boolean }>('GET', '/sso/providers');
+export const ssoStart = (provider: 'google' | 'microsoft', email: string) => {
+  location.href = `${API_BASE}/api/sso/${provider}/start${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`;
+};
+export interface SsoSettings { available: { google: boolean; microsoft: boolean }; google: { on: boolean; domains: string[] }; microsoft: { on: boolean; tenantId: string }; redirectUris: { google: string; microsoft: string } }
+export const ssoSettings = {
+  get: () => api<SsoSettings>('GET', '/office/sso'),
+  save: (s: { google: { on: boolean; domains: string[] }; microsoft: { on: boolean; tenantId: string } }) => api<{ ok: boolean }>('PUT', '/office/sso', s),
+};
 
 /** null when signed in; a message when refused; or the second step still to do (2026-11-24). */
 async function signInWith(path: string, email: string, password: string): Promise<string | null | TwoStepNeeded> {
@@ -204,6 +240,19 @@ export const mailSender = {
   set: (address: string, name: string) => api<MailSender>('PUT', '/office/mail-sender', { address, name }),
   check: () => api<MailSender>('POST', '/office/mail-sender/check'),
   remove: () => api<{ ok: boolean }>('DELETE', '/office/mail-sender'),
+};
+
+/** Links to other systems (2026-12-01): the Office's integration keys and webhook. */
+export interface IntegrationKey { id: string; name: string; scope: 'full' | 'read' | 'sync'; createdAt: string; createdBy: string; lastUsedAt: string | null }
+export interface WebhookDelivery { id: string; event: string; attempt: number; statusCode: number | null; error: string | null; at: string }
+export interface Integrations { keys: IntegrationKey[]; webhook: { url: string; events: string[]; enabled: boolean } | null; deliveries: WebhookDelivery[]; events: string[] }
+export const integrations = {
+  get: () => api<Integrations>('GET', '/office/integrations'),
+  newKey: (name: string, scope: 'read' | 'sync') => api<{ id: string; key: string }>('POST', '/office/integrations/keys', { name, scope }),
+  revokeKey: (id: string) => api<{ ok: boolean }>('POST', `/office/integrations/keys/${id}/revoke`),
+  saveWebhook: (url: string, events: string[], enabled: boolean, newSecret = false) => api<{ ok: boolean; secret?: string }>('PUT', '/office/integrations/webhook', { url, events, enabled, newSecret }),
+  removeWebhook: () => api<{ ok: boolean }>('DELETE', '/office/integrations/webhook'),
+  testWebhook: () => api<{ delivered: boolean; statusCode: number | null }>('POST', '/office/integrations/webhook/test'),
 };
 
 /** What an emailed password link is for and whose it is; throws (with the message to show) if it no longer works. */

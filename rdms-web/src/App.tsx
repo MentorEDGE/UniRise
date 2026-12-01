@@ -20,7 +20,11 @@ import { BiodataEdit, BiodataView } from './pages/shared/Biodata';
 import { Account, Login, SetPassword } from './pages/shared/Misc';
 import { IntroLanding } from './pages/shared/Landing';
 import { AdminApprovals, AdminAudit, AdminUsers } from './pages/admin/Admin';
-import { CustomFieldSettings, InstitutionSettings, NoticeSettings, OptionListSettings, TargetSettings } from './pages/office/Settings';
+import { ApprovalStepsPage, CustomFieldSettings, InstitutionSettings, NoticeSettings, OptionListSettings, ReportSettingsPage, TargetSettings } from './pages/office/Settings';
+import { EndorsementsPage } from './pages/mgmt/Endorsements';
+import { AccreditationReport } from './pages/shared/Accreditation';
+import { IntegrationSettings } from './pages/office/Integrations';
+import { SingleSignOnSettings } from './pages/office/SingleSignOn';
 import { InstitutionNetworks, MyCollaborations } from './pages/mgmt/Networks';
 import { TalkToOurTeam } from './pages/shared/Contact';
 import { RecordView } from './pages/shared/RecordView';
@@ -136,6 +140,8 @@ export default function App() {
             <Route path="awards" element={<Only role={ALL}><RecordView kind="awards" /></Only>} />
             <Route path="ipr" element={<Only role={ALL}><RecordView kind="ipr" /></Only>} />
             <Route path="reports/annual" element={<Only role={VIEWERS}><AnnualReport /></Only>} />
+            <Route path="reports/naac" element={<Only role={VIEWERS}><AccreditationReport which="naac" /></Only>} />
+            <Route path="reports/nirf" element={<Only role={VIEWERS}><AccreditationReport which="nirf" /></Only>} />
             <Route path="reports/:group" element={<Only role={VIEWERS}><ReportsPage /></Only>} />
             <Route path="profile-search" element={<Navigate to="/faculty" replace />} />
             <Route path="account" element={<Account />} />
@@ -172,6 +178,11 @@ export default function App() {
             <Route path="approvals" element={<Only role="office"><AdminApprovals /></Only>} />
             <Route path="settings" element={<Only role="office"><InstitutionSettings /></Only>} />
             <Route path="settings/targets" element={<Only role="office"><TargetSettings /></Only>} />
+            <Route path="settings/reports" element={<Only role="office"><ReportSettingsPage /></Only>} />
+            <Route path="settings/integrations" element={<Only role="office"><IntegrationSettings /></Only>} />
+            <Route path="settings/sso" element={<Only role="office"><SingleSignOnSettings /></Only>} />
+            <Route path="settings/approvals" element={<Only role="office"><ApprovalStepsPage /></Only>} />
+            <Route path="endorsements" element={<Only role="management"><EndorsementsPage /></Only>} />
             <Route path="settings/fields" element={<Only role="office"><CustomFieldSettings /></Only>} />
             <Route path="settings/lists" element={<Only role="office"><OptionListSettings /></Only>} />
             <Route path="settings/notices" element={<Only role="office"><NoticeSettings /></Only>} />

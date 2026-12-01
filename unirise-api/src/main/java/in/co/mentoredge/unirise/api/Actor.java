@@ -8,7 +8,10 @@ package in.co.mentoredge.unirise.api;
 public record Actor(Long userId, Long researcherId, boolean service, String role, String name) {
 	public static final String OFFICE = "office", MANAGEMENT = "management", FACULTY = "faculty";
 
-	static Actor serviceActor() { return new Actor(null, null, true, OFFICE, "Service key"); }
+	static Actor serviceActor() { return serviceActor("Service key"); }
+
+	/** A key acting for the Office; its name (the system it belongs to) is what the audit log shows. */
+	static Actor serviceActor(String keyName) { return new Actor(null, null, true, OFFICE, keyName == null ? "Service key" : "Integration: " + keyName); }
 
 	/** The Office of Research, or the institution's service key acting for it. */
 	boolean isAdmin() { return service || OFFICE.equals(role); }

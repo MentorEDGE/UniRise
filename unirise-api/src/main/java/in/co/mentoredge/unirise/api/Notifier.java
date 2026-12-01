@@ -31,6 +31,12 @@ public class Notifier {
 			.param("t", cut(title, 200)).param("b", cut(body, 1000)).param("l", cut(link, 200)).param("c", code).update());
 	}
 
+	/** One account, by id (an endorser, 2026-12-01). */
+	public void user(long userId, String title, String body, String link) {
+		safely(() -> db.sql("INSERT INTO notification(app_user_id, title, body, link) SELECT id, :t, :b, :l FROM app_user WHERE id = :u AND status = 'active'")
+			.param("t", cut(title, 200)).param("b", cut(body, 1000)).param("l", cut(link, 200)).param("u", userId).update());
+	}
+
 	/** Every active Office of Research account. */
 	public void office(String title, String body, String link) { toRole("office", title, body, link); }
 

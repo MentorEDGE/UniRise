@@ -92,26 +92,33 @@ public class AuthController {
 			return error(HttpStatus.UNAUTHORIZED, INVALID);
 		}
 		throttle.clear(byEmail);
+		return afterCredentials(inst.get(), user, found.get().userId(), email, req, res);
+	}
+
+	/**
+	 * Every check once the person has proven who they are (password, or university single sign-on): account and institution
+	 * status, former faculty, then two-step sign-in or the session.
+	 */
+	ResponseEntity<?> afterCredentials(TenantInfo inst, Map<String, Object> user, long userId, String email, HttpServletRequest req, HttpServletResponse res) {
 		String status = (String) user.get("status");
 		if (!"active".equals(status)) {
 			return error(HttpStatus.FORBIDDEN, "suspended".equals(status) ? "Your account is suspended. Contact your Office of Research." : "Your account has been deactivated.");
 		}
-		if (!inst.get().status().matches("sandbox|pilot|active")) return error(HttpStatus.FORBIDDEN, "Your institution’s access is suspended. Contact the UniRise team.");
-		if (Actor.FACULTY.equals(user.get("role")) && !Boolean.TRUE.equals(inTenant(inst.get(), () -> tenant.sql("SELECT r.active FROM app_user u JOIN researcher r ON r.id = u.researcher_id WHERE u.id = :u")
-			.param("u", found.get().userId()).query(Boolean.class).optional().orElse(false)))) {
+		if (!inst.status().matches("sandbox|pilot|active")) return error(HttpStatus.FORBIDDEN, "Your institution’s access is suspended. Contact the UniRise team.");
+		if (Actor.FACULTY.equals(user.get("role")) && !Boolean.TRUE.equals(inTenant(inst, () -> tenant.sql("SELECT r.active FROM app_user u JOIN researcher r ON r.id = u.researcher_id WHERE u.id = :u")
+			.param("u", userId).query(Boolean.class).optional().orElse(false)))) {
 			return error(HttpStatus.FORBIDDEN, "Your faculty profile is inactive. Contact your institution’s Office of Research.");
 		}
 		// Two-step sign-in (2026-11-24): required for the Office and management, optional for faculty. The password alone
 		// only opens a 10-minute half-finished sign-in; the session starts after the authenticator code.
-		long userId = found.get().userId();
-		String createdBy = inTenant(inst.get(), () -> tenant.sql("SELECT coalesce(created_by, '') FROM app_user WHERE id = :u").param("u", userId).query(String.class).single());
-		var two = twoStep.state(found.get().institutionId(), userId);
+		String createdBy = inTenant(inst, () -> tenant.sql("SELECT coalesce(created_by, '') FROM app_user WHERE id = :u").param("u", userId).query(String.class).single());
+		var two = twoStep.state(inst.id(), userId);
 		if (two.enabled() || twoStep.required((String) user.get("role"), createdBy)) {
 			sessions.endTwoStep(twoStepCookie(req));
-			setTwoStepCookie(res, sessions.startTwoStep(found.get().institutionId(), userId), 600);
+			setTwoStepCookie(res, sessions.startTwoStep(inst.id(), userId), 600);
 			return ResponseEntity.ok(Json.of("twoStep", two.enabled() ? "verify" : "setup", "email", email));
 		}
-		return finish(inst.get(), user, userId, req, res);
+		return finish(inst, user, userId, req, res);
 	}
 
 	/** Starts the session once every check (and, where used, the authenticator code) has passed. */
@@ -319,6 +326,20 @@ public class AuthController {
 		// Replacing a temporary password at first sign-in is expected; any other change is emailed to the person.
 		if (!temporary) securityMail.alert(institutionId, a.userId(), SecurityMail.Alert.PASSWORD_CHANGED);
 		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
+	/** The account for an email, with its institution, for single sign-on; empty when there is none. */
+	record Account(TenantInfo inst, Map<String, Object> user, long userId) {}
+
+	Optional<Account> account(String email) {
+		var found = control.sql("SELECT institution_id, app_user_id FROM account_login WHERE email = :e").param("e", email.trim().toLowerCase())
+			.query((r, n) -> new long[] { r.getLong(1), r.getLong(2) }).optional();
+		if (found.isEmpty()) return Optional.empty();
+		var inst = directory.byId(found.get()[0]);
+		if (inst.isEmpty()) return Optional.empty();
+		if (!inst.get().status().matches("sandbox|pilot|active")) return Optional.of(new Account(inst.get(), null, found.get()[1]));
+		Map<String, Object> user = inTenant(inst.get(), () -> userRow(found.get()[1]));
+		return Optional.of(new Account(inst.get(), user, found.get()[1]));
 	}
 
 	// ---------- shared with UserController ----------

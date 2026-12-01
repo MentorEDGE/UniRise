@@ -4,11 +4,13 @@ import { toCsv } from './csv';
 import * as rules from './domain';
 import type { Actor } from './domain';
 import { REPORTS, runReport } from './reports';
+import { naacTables, nirfTables } from './accreditation';
 import { createSeed, placeholderName } from './seed';
 import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
 const createSeedXyz = () => DEMO_INSTITUTIONS.find((d) => d.inst.slug === 'xyz')!.seed;
 import type { DB, Fdp, Publication } from './types';
+import { isEndorser, pendingEndorsement } from './types';
 
 let db: DB;
 const mgmt: Actor = { userId: 'm', name: 'Dean', role: 'management' };
@@ -84,6 +86,20 @@ describe('workflow rules', () => {
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'publications', {
       entryType: 'Journal Article', title: 'X', venue: 'J', year: 2025, authors: [{ kind: 'Faculty', code: 'EMP1002', name: 'B' }],
     }, false)).toThrow(/listed as one of the authors/);
+  });
+
+  it('the Office sets the seed money limit and whether a publication needs its full text', () => {
+    db.settings.seedMoneyWindowOpen = true;
+    const seed = { category: 'Faculty', title: 'S', abstract: 'A', appliedDate: '2026-12-01', requestedAmount: 600000, investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', sharePct: 100 }] };
+    const paper = { entryType: 'Journal Article', title: 'No full text', venue: 'J', year: 2025, authors: [{ kind: 'Faculty', code: 'EMP1001', name: 'A' }] };
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'seedMoney', seed, true)).toThrow(/between ₹1 and ₹5,00,000/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'publications', paper, true)).toThrow(/Upload the full text/);
+    expect(() => rules.saveSettings(db, office, { ...db.settings, limits: { seedMoneyMax: 0, pdfRequired: true } })).toThrow(/seed money limit/);
+    rules.saveSettings(db, office, { ...db.settings, limits: { seedMoneyMax: 750000, pdfRequired: false } });
+    expect(db.settings.limits).toEqual({ seedMoneyMax: 750000, pdfRequired: false });
+    expect(rules.saveRecord(db, fac('EMP1001'), 'seedMoney', seed, true)).toBeTruthy();
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'seedMoney', { ...seed, requestedAmount: 750001 }, true)).toThrow(/₹7,50,000/);
+    expect(rules.saveRecord(db, fac('EMP1001'), 'publications', paper, true)).toBeTruthy();
   });
 
   it('management cannot create entries; faculty cannot change settings or others’ biodata', () => {
@@ -405,5 +421,80 @@ describe('education order', () => {
     expect(latestFirst([q('B.E./B.Tech', '2005'), q('M.Tech/M.Sc/MBA', '2009'), q('Ph.D.', '2015')]).map((x) => x.degree)).toEqual(['Ph.D.', 'M.Tech/M.Sc/MBA', 'B.E./B.Tech']);
     expect(latestFirst([q('B.Sc', ''), q('M.Sc', ''), q('PhD', '')]).map((x) => x.degree)).toEqual(['PhD', 'M.Sc', 'B.Sc']);
     expect(latestFirst([q('Diploma', ''), q('MBA', '2012')]).map((x) => x.degree)).toEqual(['MBA', 'Diploma']);
+  });
+});
+
+describe('accreditation reports (NAAC, NIRF)', () => {
+  const base = (id: string, facultyId: string, status = 'Approved') => ({ id, facultyId, status, createdAt: '', updatedAt: '', history: [] });
+  const author = (code: string) => ({ kind: 'Faculty', code, name: code, institution: '', department: '', email: '' });
+  const inv = (code: string) => ({ kind: 'Faculty', code, name: code, role: 'PI', institution: '', department: 'Physics', sharePct: 100 });
+  const pub = (id: string, entryType: string, year: number, indexing = 'Scopus', status = 'Approved', quartile = 'Q1') =>
+    ({ ...base(id, 'EMP1001', status), entryType, category: '', title: id, doi: '', month: 'Aug', year, issn: '1234-5678', venue: 'J', indexing, quartile, impactFactor: 0, erfRelated: false, projectReference: '', openAccess: false, authors: [author('EMP1001')], pdfName: 'x.pdf' });
+  const grant = (id: string, sanctionDate: string, source: string, amount: number, grantType = 'Research Project') =>
+    ({ ...base(id, 'EMP1001'), unit: grantType === 'Consultancy' ? 'Consultancy' : 'Indian Grant', grantType, utn: '', title: id, description: '', callTitle: '', callSource: '', source, agency: `Agency ${id}`, agencyComment: '',
+      appliedDate: '2020-01-01', appliedAmount: amount, durationMonths: 24, erfRelated: false, matchingGrant: false, contactNumber: '', outcome: 'Sanctioned', sanctionDate, sanctionedAmount: amount, receivedAmount: amount / 2, investigators: [inv('EMP1001')], enclosures: [], otherRemarks: '' });
+  const patent = (id: string, stage: string, filingDate: string, grantDate = '') =>
+    ({ ...base(id, 'EMP1001'), ipType: 'Patent', ipTypeOther: '', title: id, description: '', stage, applicationNumber: id, filingDate, grantDate, office: 'IPO', owner: 'University', ownerOther: '', funding: '', licensed: false, licensee: '', coOwners: '', documentName: '', agreementName: '', declared: true });
+  const set = (x: Partial<DB>) => Object.assign(db, { publications: [], grants: [], fdps: [], conferences: [], awards: [], ipr: [], seedMoney: [], ...x });
+
+  it('NAAC: five academic years, government / non-government grants, papers and books per teacher, patents', () => {
+    db.settings.academicYearStartMonth = 6; // June: 2024-25 runs June 2024 to May 2025
+    set({
+      grants: [grant('G1', '2024-07-01', 'Central Government', 1250000), grant('G2', '2025-03-01', 'Industry', 500000), grant('G3', '2019-07-01', 'Central Government', 900000),
+        grant('C1', '2024-08-01', 'Industry', 300000, 'Consultancy')] as unknown as DB['grants'],
+      publications: [pub('P1', 'Journal Article', 2024), pub('P2', 'Journal Article', 2024, 'Not Indexed'), pub('P3', 'Journal Article', 2024, 'Scopus', 'Submitted'),
+        pub('B1', 'Book', 2023), pub('B2', 'Book Chapter', 2023), pub('B3', 'Conference Paper', 2022)] as unknown as DB['publications'],
+      ipr: [patent('IP1', 'Published', '2023-07-10'), patent('IP2', 'Granted / Registered', '2021-07-01', '2024-09-01')] as unknown as DB['ipr'],
+    });
+    const teachers = db.faculty.filter((f) => f.active).length;
+    const r = naacTables(db, '2024-25');
+    expect(r.years).toEqual(['2020-21', '2021-22', '2022-23', '2023-24', '2024-25']);
+    const t = (id: string) => r.tables.find((x) => x.id === id)!;
+    const grants = t('naac-grants');
+    expect(grants.rows[4]).toEqual(['2024-25', 2, 1, 1, 17.5]); // G1 + G2 (₹12.5 + 5 lakh); G3 is too old; consultancy is left out
+    expect(grants.total).toEqual(['Total', 2, 1, 1, 17.5]);
+    expect(t('naac-grant-list').rows.map((x) => x[0])).toEqual(['G1', 'G2']);
+    const papers = t('naac-papers'); // a paper of August 2024 belongs to 2024-25 (years start in June)
+    expect(papers.rows.find((x) => x[0] === '2024-25')).toEqual(['2024-25', 1, Math.round((1 / teachers) * 100) / 100]); // not the unindexed or unapproved ones
+    expect(t('naac-paper-list').rows).toEqual([['P1', 'EMP1001', db.faculty.find((f) => f.id === 'EMP1001')!.department, 'J', 2024, '1234-5678', 'Scopus']]);
+    const books = t('naac-books');
+    expect(books.total!.slice(1, 5)).toEqual([1, 1, 1, 3]);
+    expect(books.total![5]).toBe(Math.round((3 / teachers) * 100) / 100); // five-year total per teacher, not a sum of yearly ratios
+    expect(t('naac-patents').total).toEqual(['Total', 2, 2, 1]); // IP1 filed 2023-24 (published); IP2 filed 2021-22, granted 2024-25 (a granted patent was also published)
+  });
+
+  it('NIRF: sponsored research and consultancy by financial year; patents by calendar year', () => {
+    set({
+      grants: [grant('G1', '2024-04-01', 'Central Government', 1000000), grant('G2', '2025-03-31', 'Industry', 400000), grant('G3', '2025-04-01', 'Industry', 200000),
+        grant('C1', '2023-06-01', 'Industry', 300000, 'Consultancy')] as unknown as DB['grants'],
+      ipr: [patent('IP1', 'Published', '2023-07-10'), patent('IP2', 'Granted / Registered', '2021-07-01', '2024-09-01')] as unknown as DB['ipr'],
+    });
+    const r = nirfTables(db, '2024-25', 2024);
+    expect(r.fys).toEqual(['2022-23', '2023-24', '2024-25']);
+    const t = (id: string) => r.tables.find((x) => x.id === id)!;
+    expect(t('nirf-sponsored').rows[2]).toEqual(['2024-25', 2, 2, 1400000, 700000]); // April to March; G3 falls in 2025-26
+    expect(t('nirf-consultancy').rows[1]).toEqual(['2023-24', 1, 1, 150000]);
+    expect(t('nirf-patents').rows).toEqual([['2022', 0, 0], ['2023', 1, 0], ['2024', 0, 1]]);
+  });
+
+  it('the Office switches reports off and accreditation reports on; only valid report ids are kept', () => {
+    rules.saveSettings(db, office, { ...db.settings, reports: { hidden: ['pub-oa', 'pub-oa', 'Bad Id!', 'grt-all'], naac: true, nirf: false } });
+    expect(db.settings.reports).toEqual({ hidden: ['pub-oa', 'grt-all'], naac: true, nirf: false });
+  });
+});
+
+describe('endorsement before approval', () => {
+  it('waits for the Head of Department, then the Dean, counting from the latest submission; a step with nobody is skipped', () => {
+    const s = { ...db.settings, schools: [{ name: 'School of Engineering', departments: ['Physics', 'Chemistry'] }],
+      approvals: { steps: { publications: ['hod', 'dean'] as ('hod' | 'dean')[] }, hods: { Physics: '7' }, deans: { 'School of Engineering': '9' } } };
+    const h = (...actions: string[]) => actions.map((action) => ({ action }));
+    expect(pendingEndorsement(s, 'publications', 'Physics', h('Created', 'Submitted'))).toEqual({ step: 'hod', userId: '7' });
+    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department'))).toEqual({ step: 'dean', userId: '9' });
+    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department', 'Endorsed by Dean'))).toBeNull();
+    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department', 'Returned by Dean', 'Resubmitted'))).toEqual({ step: 'hod', userId: '7' });
+    expect(pendingEndorsement(s, 'publications', 'Chemistry', h('Submitted'))).toEqual({ step: 'dean', userId: '9' }); // no Head named for Chemistry
+    expect(pendingEndorsement(s, 'fdps', 'Physics', h('Submitted'))).toBeNull(); // no steps for FDPs
+    expect(isEndorser(s, '9')).toBe(true);
+    expect(isEndorser(s, '8')).toBe(false);
   });
 });
