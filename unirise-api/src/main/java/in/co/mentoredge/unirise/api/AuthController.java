@@ -66,7 +66,7 @@ public class AuthController {
 		String password = c == null || c.password() == null ? "" : c.password();
 		if (email.length() > 200 || password.length() > 200) return error(HttpStatus.UNAUTHORIZED, INVALID);
 		String byEmail = "email:" + email, byAddress = "ip:" + req.getRemoteAddr();
-		if (throttle.blocked(byEmail, SignInThrottle.PER_EMAIL) || throttle.blocked(byAddress, SignInThrottle.PER_ADDRESS)) {
+		if (!throttle.admit(byEmail, SignInThrottle.PER_EMAIL) || !throttle.admit(byAddress, SignInThrottle.PER_ADDRESS)) {
 			return error(HttpStatus.TOO_MANY_REQUESTS, "Too many failed attempts. Try again in 15 minutes.");
 		}
 		Optional<Login> found = control.sql("SELECT institution_id, app_user_id, password_hash FROM account_login WHERE email = :e").param("e", email)
@@ -76,22 +76,17 @@ public class AuthController {
 		// A suspended institution's database is closed to requests, so decide from the control plane alone: the right
 		// password gets the suspension message, a wrong one the usual answer (nothing is revealed either way).
 		if (inst.isPresent() && !inst.get().status().matches("sandbox|pilot|active")) {
-			if (!Passwords.matches(password, found.get().hash())) {
-				throttle.fail(byEmail);
-				throttle.fail(byAddress);
-				return error(HttpStatus.UNAUTHORIZED, INVALID);
-			}
+			if (!Passwords.matches(password, found.get().hash())) return error(HttpStatus.UNAUTHORIZED, INVALID);
 			return error(HttpStatus.FORBIDDEN, "Your institution’s access is suspended. Contact the UniRise team.");
 		}
 		Map<String, Object> user = inst.isEmpty() ? null : inTenant(inst.get(), () -> userRow(found.get().userId()));
 		boolean eligible = user != null && (!officeOnly || Actor.OFFICE.equals(user.get("role")));
 		if (!eligible || !Passwords.matches(password, found.get().hash())) {
-			throttle.fail(byEmail);
-			throttle.fail(byAddress);
 			if (user != null && Actor.OFFICE.equals(user.get("role"))) inTenant(inst.get(), () -> { log.record(null, "Office of Research sign-in failed", email, null); return null; });
 			return error(HttpStatus.UNAUTHORIZED, INVALID);
 		}
 		throttle.clear(byEmail);
+		throttle.refund(byAddress); // only failed sign-ins count against the address
 		return afterCredentials(inst.get(), user, found.get().userId(), email, req, res);
 	}
 
@@ -175,9 +170,8 @@ public class AuthController {
 		var p = pending(req);
 		if (p.isEmpty()) return error(HttpStatus.UNAUTHORIZED, EXPIRED);
 		String key = "2fa:" + p.get().inst().id() + ":" + p.get().userId();
-		if (throttle.blocked(key, 5)) { sessions.endTwoStep(twoStepCookie(req)); return error(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong codes. Try again in 15 minutes."); }
+		if (!throttle.admit(key, 5)) { sessions.endTwoStep(twoStepCookie(req)); return error(HttpStatus.TOO_MANY_REQUESTS, "Too many wrong codes. Try again in 15 minutes."); }
 		if (!twoStep.verify(p.get().inst().id(), p.get().userId(), body == null ? null : body.code())) {
-			throttle.fail(key);
 			return error(HttpStatus.BAD_REQUEST, "That code is not right. Enter the newest 6-digit code from your authenticator app, or a recovery code.");
 		}
 		throttle.clear(key);

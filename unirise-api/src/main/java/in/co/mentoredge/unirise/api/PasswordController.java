@@ -57,11 +57,9 @@ public class PasswordController {
 		String email = body == null || body.email() == null ? "" : body.email().trim().toLowerCase();
 		if (email.isEmpty() || email.length() > 200 || !email.contains("@")) return AuthController.error(HttpStatus.BAD_REQUEST, "Enter your email address.");
 		String byEmail = "forgot-email:" + email, byAddress = "forgot-ip:" + req.getRemoteAddr();
-		if (throttle.blocked(byEmail, PER_EMAIL) || throttle.blocked(byAddress, PER_ADDRESS)) {
+		if (!throttle.admit(byEmail, PER_EMAIL) || !throttle.admit(byAddress, PER_ADDRESS)) {
 			return AuthController.error(HttpStatus.TOO_MANY_REQUESTS, "Too many requests. Try again in 15 minutes.");
 		}
-		throttle.fail(byEmail);
-		throttle.fail(byAddress);
 		// No email (2026-11-23): UniRise sends nothing itself; the Office of Research resets passwords and emails the
 		// temporary one from its own address. The answer is the same for every email, so it reveals nothing.
 		return ResponseEntity.ok(Map.of("ok", true, "message", ASK_OFFICE));

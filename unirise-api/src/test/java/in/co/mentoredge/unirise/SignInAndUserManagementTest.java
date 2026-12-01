@@ -119,9 +119,29 @@ class SignInAndUserManagementTest {
 		String pw = api.createUser(office, "management", "Locked", "locked@abc.example", null, null)[1];
 		for (int i = 0; i < 5; i++) assertEquals(401, api.login("locked@abc.example", "wrong-pass" + i).statusCode());
 		assertEquals(429, api.login("locked@abc.example", pw).statusCode());                                                // even the right password
-		assertEquals(5, control.sql("SELECT failures FROM sign_in_failure WHERE key = 'email:locked@abc.example'").query(Integer.class).single()); // in the database, not in memory
+		assertEquals(6, control.sql("SELECT failures FROM sign_in_failure WHERE key = 'email:locked@abc.example'").query(Integer.class).single()); // in the database, not in memory; the blocked attempt counts too
 		control.sql("UPDATE sign_in_failure SET window_end = now() - interval '1 second' WHERE key = 'email:locked@abc.example'").update();
 		assertEquals(200, api.login("locked@abc.example", pw).statusCode());
+	}
+
+	@Test
+	void concurrentWrongPasswordsCannotPassTheEmailLimit() throws Exception {
+		setup();
+		Caller office = api.signIn(abc.officeEmail(), abc.officePassword());
+		api.createUser(office, "management", "Race", "race@abc.example", null, null);
+		var pool = java.util.concurrent.Executors.newFixedThreadPool(20);
+		var start = new java.util.concurrent.CountDownLatch(1);
+		var results = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+		for (int i = 0; i < 20; i++) {
+			int n = i;
+			results.add(pool.submit(() -> { start.await(); return api.login("race@abc.example", "wrong-pass" + n).statusCode(); }));
+		}
+		start.countDown();
+		int refused = 0, unauthorized = 0;
+		for (var f : results) { int c = f.get(); if (c == 401) unauthorized++; else if (c == 429) refused++; }
+		pool.shutdown();
+		assertEquals(5, unauthorized, "only the first five wrong passwords may be checked, however many arrive at once");
+		assertEquals(15, refused);
 		control.sql("DELETE FROM sign_in_failure").update(); // do not lock other tests out by address
 	}
 

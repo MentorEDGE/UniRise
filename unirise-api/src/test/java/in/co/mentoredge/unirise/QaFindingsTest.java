@@ -28,6 +28,18 @@ class QaFindingsTest {
 	@Value("${local.server.port}") int port;
 
 	@Test
+	void theDoiOrLinkOfAPublicationMustBeADoiOrHttpsLink() throws Exception {
+		TestApi api = new TestApi(port);
+		var inst = api.provision("qlk", "office@qlk.example");
+		Caller office = api.signIn(inst.officeEmail(), inst.officePassword());
+		api.create("/api/org-units", office, "{\"type\":\"department\",\"name\":\"Physics\"}");
+		Caller fac = api.faculty(office, "Asha Rao", "asha@qlk.example", "QLK001", "Physics");
+		String rec = "{\"record\":{\"entryType\":\"Book\",\"title\":\"Link check\",\"venue\":\"P\",\"year\":2024,\"authors\":[{\"kind\":\"Faculty\",\"code\":\"QLK001\",\"name\":\"Asha Rao\"}]},\"submit\":false}";
+		assertEquals(400, api.call("POST", "/api/records/publications", fac, rec.replace("\"title\":", "\"doi\":\"javascript:alert(1)\",\"title\":")).statusCode(), "a script link is refused");
+		assertEquals(200, api.call("POST", "/api/records/publications", fac, rec.replace("\"title\":", "\"doi\":\"https://doi.org/10.1000/ok\",\"title\":")).statusCode(), "an https link is kept");
+	}
+
+	@Test
 	void draftsArePrivateToTheirAuthorUntilSubmitted() throws Exception {
 		TestApi api = new TestApi(port);
 		var inst = api.provision("qad", "office@qad.example");

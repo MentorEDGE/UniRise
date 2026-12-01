@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
@@ -93,11 +94,24 @@ public class Webhooks {
 	static boolean privateAddress(InetAddress a) {
 		if (a.isAnyLocalAddress() || a.isLoopbackAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress() || a.isMulticastAddress()) return true;
 		byte[] b = a.getAddress();
-		if (b.length == 4) {
-			int x = b[0] & 0xff, y = b[1] & 0xff;
-			return x == 0 || x == 100 && y >= 64 && y <= 127 /* carrier-grade NAT */ || x == 192 && y == 0 && (b[2] & 0xff) == 0 || x == 198 && (y == 18 || y == 19) || x >= 224;
-		}
+		if (b.length == 4) return privateV4(b);
+		// IPv4 carried inside an IPv6 address: mapped (::ffff:a.b.c.d), compatible (::a.b.c.d), NAT64 (64:ff9b::/96) and 6to4 (2002::/16).
+		if (allZero(b, 0, 10) && b[10] == -1 && b[11] == -1 || allZero(b, 0, 12)) return privateV4(Arrays.copyOfRange(b, 12, 16));
+		if (b[0] == 0x00 && b[1] == 0x64 && b[2] == (byte) 0xff && b[3] == (byte) 0x9b && allZero(b, 4, 12)) return privateV4(Arrays.copyOfRange(b, 12, 16));
+		if (b[0] == 0x20 && b[1] == 0x02) return privateV4(Arrays.copyOfRange(b, 2, 6));
+		if (b[0] == 0x20 && b[1] == 0x01 && b[2] == 0 && b[3] == 0) return true; // Teredo: its address is obscured, so refuse it
 		return (b[0] & 0xfe) == 0xfc; // IPv6 unique local (fc00::/7)
+	}
+
+	private static boolean privateV4(byte[] b) {
+		int x = b[0] & 0xff, y = b[1] & 0xff;
+		return x == 0 || x == 10 || x == 127 || x == 169 && y == 254 || x == 172 && y >= 16 && y <= 31 || x == 192 && y == 168
+			|| x == 100 && y >= 64 && y <= 127 /* carrier-grade NAT */ || x == 192 && y == 0 && (b[2] & 0xff) == 0 || x == 198 && (y == 18 || y == 19) || x >= 224;
+	}
+
+	private static boolean allZero(byte[] b, int from, int to) {
+		for (int i = from; i < to; i++) if (b[i] != 0) return false;
+		return true;
 	}
 
 	/** Announces an event of the current institution (called inside its request); returns at once. */
