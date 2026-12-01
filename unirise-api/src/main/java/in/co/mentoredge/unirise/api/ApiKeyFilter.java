@@ -95,7 +95,7 @@ public class ApiKeyFilter extends OncePerRequestFilter {
 				req.setAttribute("keyScope", scope);
 				if (k != null) req.setAttribute("keyName", k.name());
 				if (!scope.equals("full") && isChange(req) && !(scope.equals("sync") && p.startsWith("/api/integration/"))) { res.sendError(403, "This key may not make changes here."); return; }
-				if (!scope.equals("full") && p.startsWith("/api/office/integrations")) { res.sendError(403); return; }
+				if (!scope.equals("full") && !p.startsWith("/api/integration/")) { res.sendError(403); return; } // read and sync keys reach only the integration API
 			}
 		} else {
 			var session = sessions.read(cookie);

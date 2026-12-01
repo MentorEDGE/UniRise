@@ -480,6 +480,7 @@ public class Records {
 				long year = Json.num(r.get("year")).longValue();
 				if (year > LocalDate.now(INDIA).getYear() || year < 1950) throw invalid("Enter a valid publication year.");
 				if (Json.arr(r.get("authors")).stream().noneMatch(x -> owner.equals(Json.obj(x).get("code")))) throw invalid("You must be listed as one of the authors.");
+				if (!Json.str(r.get("doi")).trim().matches("(?i)(|10\\..*|https?://.*)")) throw invalid("Enter a DOI (10.…) or a link that starts with https://."); // no other schemes: the link is rendered as an href
 				String doi = Json.str(r.get("doi")).trim().toLowerCase();
 				if (!doi.isEmpty()) db.sql("SELECT id FROM record WHERE kind = 'publications' AND id <> :id AND lower(trim(data->>'doi')) = :d").param("id", r.get("id")).param("d", doi).query(String.class).optional()
 					.ifPresent(dup -> { throw invalid("This DOI is already entered as " + dup + ". Ask the owner to add you as an author instead."); });

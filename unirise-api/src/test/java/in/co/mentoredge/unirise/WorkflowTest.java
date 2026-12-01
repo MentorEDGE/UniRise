@@ -65,6 +65,7 @@ class WorkflowTest {
 		String id = field(created.body(), "id");
 		assertEquals(409, api.call("POST", "/api/publications", ravi, PUB.formatted(rRavi)).statusCode());               // duplicate DOI
 		assertEquals(400, api.call("POST", "/api/publications", ravi, PUB.formatted(rRavi).replace("10.1000/xyz1", "bad")).statusCode());
+		assertEquals(400, api.call("POST", "/api/publications", ravi, PUB.formatted(rRavi).replace("10.1000/xyz1", "javascript:alert(1)")).statusCode(), "DOI/link must be http(s)");
 		assertEquals(404, api.call("GET", "/api/publications/" + id, sita, null).statusCode());                          // a colleague with no link cannot see it
 		assertEquals(404, api.call("GET", "/api/publications/" + id, mgmt, null).statusCode());                          // management: not approved yet
 		assertEquals(200, api.call("GET", "/api/publications/" + id, office, null).statusCode());                        // the Office sees every status

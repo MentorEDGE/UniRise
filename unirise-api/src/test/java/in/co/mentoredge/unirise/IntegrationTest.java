@@ -108,6 +108,8 @@ class IntegrationTest {
 		assertEquals(403, api.call("GET", "/api/office/integrations", key(syncKey), null).statusCode());
 		assertEquals(403, api.call("POST", "/api/office/integrations/keys", key(abc.apiKey()), "{\"name\":\"x\",\"scope\":\"read\"}").statusCode());
 		assertEquals(403, api.call("POST", "/api/office/users", key(syncKey), "{}").statusCode(), "a sync key changes only faculty, through /api/integration");
+		assertEquals(403, api.call("GET", "/api/office/users", key(readKey), null).statusCode(), "a read key reads only the integration API");
+		assertEquals(403, api.call("GET", "/api/data", key(readKey), null).statusCode(), "a read key reads only the integration API");
 
 		// HR sync: a dry run changes nothing; then the people are created, updated and marked as left.
 		String people = "{\"faculty\":[{\"employeeCode\":\"HR001\",\"name\":\"Asha Rao\",\"email\":\"asha@abc.example\",\"department\":\"physics\",\"designation\":\"Professor\"},"
