@@ -43,7 +43,7 @@ Institutions without schools see none of this. Helpers: `src/lib/org.ts`. Sample
 
 - **Dashboard** (home): what is waiting (new and resubmitted, under review, profile updates, changes requested, oldest waiting), an oldest-first list with Review links, counts by type, then the institution at a glance (as management sees it).
 - **Approval:** tabs New and resubmitted, Under review, Changes requested, Approved, Rejected; per record type and profile updates; school/department filter. Review window with the conversation, decision and comment; grant outcome and seed money sanction.
-- **User Management:** create Faculty and Top-Level Management accounts (the person is emailed a link to set their own password, or the Office gives them a temporary password shown once), suspend, deactivate, email a new password link or create a temporary password, change role. **Audit Log** of sign-ins and every change.
+- **User Management:** create Faculty and Top-Level Management accounts (the person is emailed their sign-in details with a temporary password, to be changed at first sign-in, once the Office's sending address is verified; otherwise the Office gives them the temporary password, shown once), suspend, deactivate, email a new password link or create a temporary password, change role. **Audit Log** of sign-ins and every change.
 - **Institution:** name, tagline, academic-year start month, seed money window, schools, departments (one with faculty cannot be removed); **Targets & Scoring**; **Notices** shown to faculty.
 - Everything management sees (below), across all statuses.
 
