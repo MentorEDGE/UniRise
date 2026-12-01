@@ -23,6 +23,15 @@ class WebhookAddressTest {
 	}
 
 	@Test
+	void theDeliveryConnectsOnlyToTheCheckedAddresses() throws Exception {
+		var checked = java.util.List.of(InetAddress.getByName("93.184.216.34"));
+		var dns = Webhooks.pinned("hooks.example.com", checked);
+		// A second lookup gets the checked list, whatever DNS now says: a rebinding host cannot move the connection.
+		assertEquals(checked, dns.lookup("hooks.example.com"));
+		assertThrows(IllegalStateException.class, () -> dns.lookup("other.example.com"), "no other host is reachable through this delivery");
+	}
+
+	@Test
 	void plainAddressesStillChecked() throws Exception {
 		assertTrue(priv("10.1.2.3"));
 		assertTrue(priv("172.20.0.1"));

@@ -4,12 +4,15 @@ import in.co.mentoredge.unirise.tenancy.Provisioner;
 import in.co.mentoredge.unirise.tenancy.TenantContext;
 import in.co.mentoredge.unirise.tenancy.TenantDirectory;
 import jakarta.annotation.PreDestroy;
+import okhttp3.Dns;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.UnknownHostException;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -54,7 +57,8 @@ public class Webhooks {
 	private final TenantDirectory directory;
 	private final boolean allowPrivate;
 	private final long retryScale;
-	private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).followRedirects(HttpClient.Redirect.NEVER).build();
+	private final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(5)).callTimeout(Duration.ofSeconds(10))
+		.followRedirects(false).followSslRedirects(false).build();
 	private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1, Thread.ofVirtual().factory());
 
 	public Webhooks(@Qualifier("controlJdbc") JdbcClient control, TenantDirectory directory,
@@ -75,20 +79,35 @@ public class Webhooks {
 			.query((r, n) -> new Hook(r.getString(1), r.getString(2), Json.arr(Json.list(r.getString(3))).stream().map(String::valueOf).toList(), r.getBoolean(4))).optional();
 	}
 
+	/** The only lookup a delivery may make: its own host, answered with the addresses already checked (no second DNS lookup). */
+	static Dns pinned(String host, List<InetAddress> checked) {
+		return h -> {
+			if (!h.equalsIgnoreCase(host)) throw new IllegalStateException("The delivery connected to another host.");
+			return checked;
+		};
+	}
+
 	/** The address is acceptable: https (http only in tests) and on the public internet. Null when fine, else why not. */
 	String problem(String url) {
+		try { publicAddresses(url); return null; }
+		catch (IllegalArgumentException e) { return e.getMessage(); }
+		catch (UnknownHostException e) { return "That address could not be found. Check the web address."; }
+	}
+
+	/**
+	 * The addresses a delivery may connect to. The host is resolved once here and every address is checked; the
+	 * connection is then pinned to this list, so a second lookup cannot return a private address (DNS rebinding).
+	 * Throws IllegalArgumentException with the reason when the address is refused.
+	 */
+	List<InetAddress> publicAddresses(String url) throws UnknownHostException {
 		URI u;
-		try { u = URI.create(url == null ? "" : url.trim()); } catch (IllegalArgumentException e) { return "Enter a full web address, starting with https://"; }
-		if (u.getHost() == null || !"https".equals(u.getScheme()) && !(allowPrivate && "http".equals(u.getScheme()))) return "Enter a full web address, starting with https://";
-		if (u.getUserInfo() != null) return "The address must not contain a user name or password.";
-		if (url.length() > 500) return "The address is too long.";
-		if (allowPrivate) return null;
-		try {
-			for (InetAddress a : InetAddress.getAllByName(u.getHost())) if (privateAddress(a)) return "That address is on a private network. Use an address your system receives on the internet.";
-		} catch (UnknownHostException e) {
-			return "That address could not be found. Check the web address.";
-		}
-		return null;
+		try { u = URI.create(url == null ? "" : url.trim()); } catch (IllegalArgumentException e) { throw new IllegalArgumentException("Enter a full web address, starting with https://"); }
+		if (u.getHost() == null || !"https".equals(u.getScheme()) && !(allowPrivate && "http".equals(u.getScheme()))) throw new IllegalArgumentException("Enter a full web address, starting with https://");
+		if (u.getUserInfo() != null) throw new IllegalArgumentException("The address must not contain a user name or password.");
+		if (url.length() > 500) throw new IllegalArgumentException("The address is too long.");
+		List<InetAddress> addresses = List.of(InetAddress.getAllByName(u.getHost()));
+		if (!allowPrivate) for (InetAddress a : addresses) if (privateAddress(a)) throw new IllegalArgumentException("That address is on a private network. Use an address your system receives on the internet.");
+		return addresses;
 	}
 
 	static boolean privateAddress(InetAddress a) {
@@ -134,7 +153,7 @@ public class Webhooks {
 		String deliveryId = "dlv_" + Provisioner.randomHex(12);
 		String body = Json.write(Json.of("id", deliveryId, "event", "ping", "occurredAt", Instant.now().toString(), "institution", slug, "data", Json.of("message", "Test delivery from UniRise")));
 		Integer code = send(institutionId, hook, deliveryId, "ping", body, 1);
-		return Json.of("delivered", code != null && code >= 200 && code < 300, "statusCode", code);
+		return Json.of("delivered", code != null && code >= 200 && code < 300); // no status code: the Office learns only whether it worked
 	}
 
 	private void attempt(long institutionId, Hook hook, String deliveryId, String event, String body, int attempt) {
@@ -149,21 +168,27 @@ public class Webhooks {
 		Integer code = null;
 		String error = null;
 		try {
-			String why = problem(hook.url());
-			if (why != null) throw new IllegalStateException(why);
+			List<InetAddress> pinned = publicAddresses(hook.url());
+			String host = URI.create(hook.url().trim()).getHost();
+			OkHttpClient client = http.newBuilder().dns(pinned(host, pinned)).build();
 			String ts = String.valueOf(Instant.now().getEpochSecond());
-			var res = http.send(HttpRequest.newBuilder(URI.create(hook.url().trim())).timeout(Duration.ofSeconds(10))
+			Request req = new Request.Builder().url(hook.url().trim())
 				.header("Content-Type", "application/json").header("User-Agent", "UniRise-Webhooks/1.0")
 				.header("X-UniRise-Event", event).header("X-UniRise-Delivery", deliveryId).header("X-UniRise-Timestamp", ts)
 				.header("X-UniRise-Signature", "sha256=" + sign(hook.secret(), ts + "." + body))
-				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build(), HttpResponse.BodyHandlers.discarding());
-			code = res.statusCode();
+				.post(RequestBody.create(body, (okhttp3.MediaType) null)).build();
+			try (Response res = client.newCall(req).execute()) {
+				code = res.code();
+			}
 			if (code < 200 || code >= 300) error = "Answered " + code;
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
-			error = "Interrupted";
+		} catch (IllegalArgumentException e) {
+			error = e.getMessage(); // a refused address: the reason only, never the resolved address
+		} catch (UnknownHostException e) {
+			error = "That address could not be found. Check the web address.";
+		} catch (IOException e) {
+			error = "Could not connect to the address.";
 		} catch (Exception e) {
-			error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+			error = "Delivery failed.";
 		}
 		try {
 			control.sql("INSERT INTO webhook_delivery(institution_id, delivery_id, event, attempt, status_code, error) VALUES (:i, :d, :e, :a, :c, :err)")

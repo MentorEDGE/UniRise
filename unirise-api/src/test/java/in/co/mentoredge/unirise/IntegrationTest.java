@@ -141,6 +141,7 @@ class IntegrationTest {
 		assertFalse(api.call("PUT", "/api/office/integrations/webhook", office, "{\"url\":\"" + url + "\",\"events\":[\"record.submitted\",\"record.approved\"]}").body().contains("whsec_"), "the secret is shown once");
 		var ping = api.call("POST", "/api/office/integrations/webhook/test", office, null);
 		assertTrue(ping.body().contains("\"delivered\":true"), ping.body());
+		assertFalse(ping.body().contains("statusCode"), "the Office learns whether it worked, not the receiver's status");
 
 		Caller asha = api.signIn("asha@abc.example", resetPassword(office, "asha@abc.example"));
 		int n = HITS.size();

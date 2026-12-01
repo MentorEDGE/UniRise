@@ -104,6 +104,12 @@
 			<artifactId>pdfbox</artifactId>
 			<version>3.0.8</version>
 		</dependency>
+		<!-- Webhook deliveries pinned to the address that was checked (DNS rebinding). The JVM classes are in okhttp-jvm; okhttp is a stub. No advisories at 5.5.1 (OSV, 2026-12-01). -->
+		<dependency>
+			<groupId>com.squareup.okhttp3</groupId>
+			<artifactId>okhttp-jvm</artifactId>
+			<version>5.5.1</version>
+		</dependency>
 		<dependency>
 			<groupId>org.postgresql</groupId>
 			<artifactId>postgresql</artifactId>
