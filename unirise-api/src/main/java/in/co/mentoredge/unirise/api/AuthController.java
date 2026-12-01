@@ -38,6 +38,7 @@ public class AuthController {
 	private final boolean secureCookie;
 	@org.springframework.beans.factory.annotation.Autowired private TwoStep twoStep;
 	@org.springframework.beans.factory.annotation.Autowired private BreachedPasswords breached;
+	@org.springframework.beans.factory.annotation.Autowired private SecurityMail securityMail;
 
 	public AuthController(@Qualifier("tenantJdbc") JdbcClient tenant, @Qualifier("controlJdbc") JdbcClient control, TenantDirectory directory, Sessions sessions,
 		SignInThrottle throttle, AdminLog log, AccessService access, @Value("${app.session.secure-cookie:true}") boolean secureCookie) {
@@ -121,6 +122,11 @@ public class AuthController {
 		control.sql("UPDATE account_login SET last_sign_in_at = now() WHERE institution_id = :i AND app_user_id = :u").param("i", inst.id()).param("u", userId).update();
 		String email = (String) user.get("email");
 		if (office) inTenant(inst, () -> { log.record(new Actor(userId, null, false, Actor.OFFICE, (String) user.get("name")), "Office of Research signed in", email, null); return null; });
+		// Security alert (2026-12-01): a sign-in from a browser this account has not used before is emailed to the person.
+		String device = SecurityMail.deviceId(cookie(req, SecurityMail.DEVICE_COOKIE));
+		if (device == null) device = in.co.mentoredge.unirise.tenancy.Provisioner.randomHex(32);
+		res.addHeader("Set-Cookie", SecurityMail.DEVICE_COOKIE + "=" + device + "; HttpOnly; SameSite=Strict; Path=/api" + (secureCookie ? "; Secure" : "") + "; Max-Age=" + SecurityMail.DEVICE_COOKIE_SECONDS);
+		securityMail.signedIn(inst.id(), userId, device, req.getHeader("User-Agent"), req.getRemoteAddr());
 		return ResponseEntity.ok(sessionBody(inst, user));
 	}
 
@@ -129,9 +135,11 @@ public class AuthController {
 	static final String TWO_STEP_COOKIE = "unirise_2fa";
 	record Code(String code) {}
 
-	private String twoStepCookie(HttpServletRequest req) {
+	private String twoStepCookie(HttpServletRequest req) { return cookie(req, TWO_STEP_COOKIE); }
+
+	private static String cookie(HttpServletRequest req, String name) {
 		if (req.getCookies() == null) return null;
-		for (var c : req.getCookies()) if (TWO_STEP_COOKIE.equals(c.getName())) return c.getValue();
+		for (var c : req.getCookies()) if (name.equals(c.getName())) return c.getValue();
 		return null;
 	}
 
@@ -187,6 +195,7 @@ public class AuthController {
 		if (p.isEmpty()) return error(HttpStatus.UNAUTHORIZED, EXPIRED);
 		var codes = twoStep.enable(p.get().inst().id(), p.get().userId(), body == null ? null : body.code());
 		inTenant(p.get().inst(), () -> { log.record(new Actor(p.get().userId(), null, false, (String) p.get().user().get("role"), (String) p.get().user().get("name")), "Two-step sign-in turned on", p.get().email(), null); return null; });
+		securityMail.alert(p.get().inst().id(), p.get().userId(), SecurityMail.Alert.TWO_STEP_ON);
 		sessions.endTwoStep(twoStepCookie(req));
 		setTwoStepCookie(res, "", 0);
 		@SuppressWarnings("unchecked") var out = (ResponseEntity<Map<String, Object>>) finish(p.get().inst(), p.get().user(), p.get().userId(), req, res);
@@ -225,6 +234,7 @@ public class AuthController {
 		long[] m = me(req);
 		var codes = twoStep.enable(m[0], m[1], body == null ? null : body.code());
 		log.record(access.actor(req), "Two-step sign-in turned on", access.actor(req).name(), null);
+		securityMail.alert(m[0], m[1], SecurityMail.Alert.TWO_STEP_ON);
 		return Json.of("recoveryCodes", codes);
 	}
 
@@ -238,6 +248,7 @@ public class AuthController {
 		if (!twoStep.verify(m[0], m[1], body == null ? null : body.code())) return error(HttpStatus.BAD_REQUEST, "That code is not right.");
 		twoStep.reset(m[0], m[1]);
 		log.record(a, "Two-step sign-in turned off", a.name(), null);
+		securityMail.alert(m[0], m[1], SecurityMail.Alert.TWO_STEP_OFF);
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
 
@@ -246,7 +257,9 @@ public class AuthController {
 	ResponseEntity<?> recoveryCodes(@RequestBody(required = false) Code body, HttpServletRequest req) {
 		long[] m = me(req);
 		if (!twoStep.verify(m[0], m[1], body == null ? null : body.code())) return error(HttpStatus.BAD_REQUEST, "That code is not right.");
-		return ResponseEntity.ok(Json.of("recoveryCodes", twoStep.newRecoveryCodes(m[0], m[1])));
+		var codes = twoStep.newRecoveryCodes(m[0], m[1]);
+		securityMail.alert(m[0], m[1], SecurityMail.Alert.RECOVERY_CODES);
+		return ResponseEntity.ok(Json.of("recoveryCodes", codes));
 	}
 
 	@GetMapping("/account/sessions")
@@ -298,9 +311,13 @@ public class AuthController {
 		if (problem == null && Passwords.matches(body.next(), hash)) problem = "Choose a password different from your current one.";
 		if (problem == null) problem = breached.problem(body.next());
 		if (problem != null) return error(HttpStatus.BAD_REQUEST, problem);
+		boolean temporary = control.sql("SELECT must_change_password FROM account_login WHERE institution_id = :i AND app_user_id = :u").param("i", institutionId).param("u", a.userId())
+			.query(Boolean.class).optional().orElse(false);
 		control.sql("UPDATE account_login SET password_hash = :h, password_set_at = now(), must_change_password = false WHERE institution_id = :i AND app_user_id = :u")
 			.param("h", Passwords.hash(body.next())).param("i", institutionId).param("u", a.userId()).update();
 		sessions.endAll(institutionId, a.userId(), (String) req.getAttribute("sessionHash"));
+		// Replacing a temporary password at first sign-in is expected; any other change is emailed to the person.
+		if (!temporary) securityMail.alert(institutionId, a.userId(), SecurityMail.Alert.PASSWORD_CHANGED);
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
 

@@ -36,6 +36,7 @@ public class UserController {
 	private final Profiles profiles;
 	private final PasswordLinks links;
 	@org.springframework.beans.factory.annotation.Autowired private TwoStep twoStep;
+	@org.springframework.beans.factory.annotation.Autowired private SecurityMail securityMail;
 
 	public UserController(@Qualifier("tenantJdbc") JdbcClient db, @Qualifier("controlJdbc") JdbcClient control, AccessService access, TenantDirectory directory, Sessions sessions, AdminLog log,
 		InstitutionSettings settings, Profiles profiles, PasswordLinks links) {
@@ -221,6 +222,7 @@ public class UserController {
 		twoStep.reset(institutionId(), id);
 		sessions.endAll(institutionId(), id, null);
 		log.record(office, "Two-step sign-in reset", t.get(), "they set it up again at their next sign-in");
+		securityMail.alert(institutionId(), id, SecurityMail.Alert.TWO_STEP_RESET_BY_OFFICE);
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
 
@@ -234,6 +236,7 @@ public class UserController {
 			.param("h", Passwords.hash(temp)).param("i", institutionId()).param("u", id).update();
 		sessions.endAll(institutionId(), id, null);
 		log.record(office, "Password reset", t.email(), null);
+		securityMail.alert(institutionId(), id, SecurityMail.Alert.PASSWORD_RESET);
 		return ResponseEntity.ok(Map.of("temporaryPassword", temp));
 	}
 

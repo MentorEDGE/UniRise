@@ -19,6 +19,7 @@ public class PlatformController {
 	private final DemoData demo;
 	@org.springframework.beans.factory.annotation.Autowired private TwoStep twoStep;
 	@org.springframework.beans.factory.annotation.Autowired private Sessions sessions;
+	@org.springframework.beans.factory.annotation.Autowired private SecurityMail securityMail;
 	@org.springframework.beans.factory.annotation.Autowired @org.springframework.beans.factory.annotation.Qualifier("controlJdbc") private org.springframework.jdbc.core.simple.JdbcClient control;
 
 	public PlatformController(Provisioner provisioner, Migrator migrator, TenantLifecycle lifecycle, DemoData demo) {
@@ -68,6 +69,7 @@ public class PlatformController {
 		twoStep.reset(acc[0], acc[1]);
 		sessions.endAll(acc[0], acc[1], null);
 		control.sql("INSERT INTO platform_access_log(actor, action, institution_id, reason) VALUES ('platform', 'two-step sign-in reset', :i, :e)").param("i", acc[0]).param("e", email).update();
+		securityMail.alert(acc[0], acc[1], SecurityMail.Alert.TWO_STEP_RESET_BY_TEAM);
 		return java.util.Map.of("ok", true);
 	}
 
