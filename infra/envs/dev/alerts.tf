@@ -52,6 +52,14 @@ resource "aws_sns_topic_policy" "alerts" {
         Resource  = aws_sns_topic.alerts[0].arn
         Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.inspector_critical[0].arn } }
       },
+      {
+        Sid       = "AwsBackupFailures"
+        Effect    = "Allow"
+        Principal = { Service = "events.amazonaws.com" }
+        Action    = "sns:Publish"
+        Resource  = aws_sns_topic.alerts[0].arn
+        Condition = { ArnEquals = { "aws:SourceArn" = aws_cloudwatch_event_rule.aws_backup_failed[0].arn } }
+      },
     ]
   })
 }
