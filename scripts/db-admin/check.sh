@@ -10,7 +10,7 @@ export APP_DB_PASSWORD="$(openssl rand -hex 24)"
 trap 'docker rm -f "$db" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true' EXIT
 docker network create "$network" >/dev/null
 docker run -d --name "$db" --network "$network" -e POSTGRES_PASSWORD \
-  -e POSTGRES_DB=unirise postgres:16-bookworm >/dev/null
+  -e POSTGRES_DB=unirise postgres:16-trixie >/dev/null
 for attempt in {1..30}; do
   if docker exec "$db" pg_isready -U postgres -d unirise >/dev/null 2>&1; then break; fi
   sleep 1

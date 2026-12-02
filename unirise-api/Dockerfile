@@ -7,7 +7,9 @@ COPY src src
 RUN mvn -B -q -DskipTests package && mv target/unirise-api-*.jar /app.jar
 
 FROM eclipse-temurin:21-jre
-RUN useradd --system --uid 10001 --no-create-home app
+# Security updates, and no Pebble (unused service manager); same as Dockerfile.ci.
+RUN export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* /usr/bin/pebble \
+    && useradd --system --uid 10001 --no-create-home app
 COPY --from=build /app.jar /app.jar
 USER 10001
 EXPOSE 8080

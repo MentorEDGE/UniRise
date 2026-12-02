@@ -1,7 +1,10 @@
 # Runtime image for the GitHub deploy (A4): the jar is built and tested in the workflow first (./mvnw verify), so this
 # only packages it. Same runtime as the Dockerfile's second stage. Build: docker buildx build -f Dockerfile.ci .
 FROM eclipse-temurin:21-jre
-RUN useradd --system --uid 10001 --no-create-home app
+# Security updates for the operating system packages (Inspector findings, 2026-12-02), and no Pebble: the base image's
+# service manager, which the API never runs and which brought Go library vulnerabilities.
+RUN export DEBIAN_FRONTEND=noninteractive && apt-get update && apt-get -y upgrade && rm -rf /var/lib/apt/lists/* /usr/bin/pebble \
+    && useradd --system --uid 10001 --no-create-home app
 COPY target/unirise-api-*.jar /app.jar
 USER 10001
 EXPOSE 8080
