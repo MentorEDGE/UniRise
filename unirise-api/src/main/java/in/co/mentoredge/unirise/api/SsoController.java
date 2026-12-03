@@ -148,14 +148,26 @@ public class SsoController {
 			email = Json.str(claims.getOrDefault("email", claims.get("preferred_username")), 200).trim().toLowerCase(Locale.ROOT);
 			if (!email.contains("@")) return failed("Microsoft did not give an email address for this account.");
 		}
-		var account = auth.account(email);
+		// The provider's stable id picks the account. The email is used only to link an account that has no id yet, so a
+		// reused university email cannot open someone else's account.
+		Object id = provider.equals("microsoft") && claims.get("oid") != null ? claims.get("oid") : claims.get("sub");
+		if (id == null) return failed("The sign-in did not say who you are. Try again, or sign in with your password.");
+		String subject = String.valueOf(id);
+		String column = provider.equals("google") ? "sso_google" : "sso_microsoft"; // fixed names, never from the request
+		String linkedEmail = control.sql("SELECT email FROM account_login WHERE " + column + " = :s").param("s", subject).query(String.class).optional().orElse(null);
+		var account = linkedEmail != null ? auth.account(linkedEmail) : auth.account(email);
 		if (account.isEmpty()) return failed("There is no UniRise account for " + email + ". Ask your institution's Office of Research.");
+		String taken = linkedEmail != null ? subject : control.sql("SELECT " + column + " FROM account_login WHERE institution_id = :i AND app_user_id = :u")
+			.param("i", account.get().inst().id()).param("u", account.get().userId()).query(String.class).optional().orElse(null);
+		if (taken != null && !taken.equals(subject)) return failed("That account is already linked to another " + label + " sign-in. Ask your Office of Research.");
 		var settings = settings(account.get().inst().id());
 		boolean allowed = provider.equals("google")
 			? settings.googleOn() && settings.googleDomains().contains(email.substring(email.indexOf('@') + 1)) && settings.googleDomains().contains(Json.str(claims.get("hd")).toLowerCase(Locale.ROOT))
 			: settings.microsoftOn() && settings.microsoftTenant() != null && settings.microsoftTenant().equals(Json.str(claims.get("tid")).toLowerCase(Locale.ROOT));
 		if (!allowed) return failed("Your institution has not set up sign-in with " + label + " for this account. Sign in with your password.");
 		if (account.get().user() == null) return failed("Your institution's access is suspended. Contact the UniRise team.");
+		if (taken == null) control.sql("UPDATE account_login SET " + column + " = :s WHERE institution_id = :i AND app_user_id = :u AND " + column + " IS NULL")
+			.param("s", subject).param("i", account.get().inst().id()).param("u", account.get().userId()).update();
 		var result = auth.afterCredentials(account.get().inst(), account.get().user(), account.get().userId(), email, req, res);
 		Object body = result.getBody();
 		if (!result.getStatusCode().is2xxSuccessful()) return failed(body instanceof Map<?, ?> m && m.get("error") != null ? String.valueOf(m.get("error")) : "Sign-in did not work.");

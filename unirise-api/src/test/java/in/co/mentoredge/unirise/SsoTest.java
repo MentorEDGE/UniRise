@@ -135,6 +135,28 @@ class SsoTest {
 		return new String[] { URLDecoder.decode(r.headers().firstValue("Location").orElseThrow(), StandardCharsets.UTF_8), sid };
 	}
 
+	@Test
+	void aReusedEmailDoesNotOpenAnotherPersonsAccount() throws Exception {
+		api = new TestApi(port);
+		Institution s2 = api.provision("sso2", "office@sso2.example");
+		Caller office = api.signIn(s2.officeEmail(), s2.officePassword());
+		api.create("/api/org-units", office, "{\"type\":\"department\",\"name\":\"Physics\"}");
+		api.faculty(office, "Asha Rao", "asha@sso2.example", "S2001", "Physics");
+		assertEquals(200, api.call("PUT", "/api/office/sso", office, "{\"google\":{\"on\":true,\"domains\":[\"@sso2.example\"]}}").statusCode());
+		// Asha signs in with her Google id: the account is linked to that id.
+		var first = begin("google");
+		Map<String, Object> asha = google(first, "asha@sso2.example");
+		asha.put("hd", "sso2.example");
+		assertEquals("https://site.example/#/", back("google", first, asha, KEY, true)[0]);
+		// Someone else later gets the same university email, with a different Google id: refused, no session.
+		var second = begin("google");
+		Map<String, Object> other = google(second, "asha@sso2.example");
+		other.put("hd", "sso2.example");
+		other.put("sub", "someone-else");
+		String[] refused = back("google", second, other, KEY, true);
+		assertTrue(refused[0].contains("already linked to another Google sign-in") && refused[1] == null, refused[0]);
+	}
+
 	Map<String, Object> google(Begun b, String email) {
 		long now = Instant.now().getEpochSecond();
 		Map<String, Object> c = new LinkedHashMap<>(Map.of("iss", "https://accounts.google.com", "aud", "gid", "sub", "g-" + email, "email", email, "email_verified", true, "hd", "abc.example", "nonce", b.nonce(), "iat", now, "exp", now + 600));
@@ -143,7 +165,7 @@ class SsoTest {
 
 	Map<String, Object> microsoft(Begun b, String email, String tid) {
 		long now = Instant.now().getEpochSecond();
-		return new LinkedHashMap<>(Map.of("iss", "https://login.microsoftonline.com/" + tid + "/v2.0", "aud", "mid", "tid", tid, "preferred_username", email, "nonce", b.nonce(), "iat", now, "exp", now + 600));
+		return new LinkedHashMap<>(Map.of("iss", "https://login.microsoftonline.com/" + tid + "/v2.0", "aud", "mid", "tid", tid, "sub", "m-" + email, "preferred_username", email, "nonce", b.nonce(), "iat", now, "exp", now + 600));
 	}
 
 	@Test
