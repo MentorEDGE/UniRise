@@ -89,6 +89,14 @@ data "aws_iam_policy_document" "developer" {
     actions   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"]
     resources = [for b in aws_s3_bucket.b : "${b.arn}/*"]
   }
+  # Nightly full-database backups are operator-only: developers may not read, overwrite or delete them (explicit deny wins over the allow above).
+  statement {
+    sid    = "NoBackupsForDevelopers"
+    effect = "Deny"
+    actions = ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject", "s3:DeleteObject", "s3:DeleteObjectVersion",
+    "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts", "s3:PutObjectAcl", "s3:PutObjectTagging"]
+    resources = ["${aws_s3_bucket.b["exports"].arn}/backups/*"]
+  }
   dynamic "statement" {
     for_each = local.ses_on ? [1] : []
     content {
