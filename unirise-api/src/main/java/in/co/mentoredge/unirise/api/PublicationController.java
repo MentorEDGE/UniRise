@@ -41,7 +41,8 @@ public class PublicationController {
 
 	/** A publication is visible through its owner or through any internal author the caller may see. */
 	private String scope(Actor a) {
-		return access.visible(a).all() ? "" : " AND (p.owner_id IN (:ids) OR p.id IN (SELECT publication_id FROM publication_author WHERE researcher_id IN (:ids)))";
+		String current = a.isManagement() ? " AND p.owner_id IN (SELECT id FROM researcher WHERE active)" : ""; // former faculty: Office only
+		return current + (access.visible(a).all() ? "" : " AND (p.owner_id IN (:ids) OR p.id IN (SELECT publication_id FROM publication_author WHERE researcher_id IN (:ids)))");
 	}
 
 	@GetMapping

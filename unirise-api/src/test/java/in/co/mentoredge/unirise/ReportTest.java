@@ -97,6 +97,9 @@ class ReportTest {
 		assertEquals(200, call("POST", "/api/grants/" + gid + "/submit", tokA, null).statusCode());
 		assertEquals(200, call("POST", "/api/grants/" + gid + "/review", service, "{\"action\":\"approve\",\"sanctionedAmount\":800,\"sanctionedOn\":\"2025-06-01\"}").statusCode());
 		create("/api/grants", tokA, g.replace("G1", "Draft only"));
+		// submitted but not yet reviewed: the Office sees it, management does not
+		long pending = create("/api/grants", tokA, g.replace("G1", "Awaiting review"));
+		assertEquals(200, call("POST", "/api/grants/" + pending + "/submit", tokA, null).statusCode());
 	}
 
 	@Test
@@ -133,13 +136,15 @@ class ReportTest {
 		assertTrue(all.contains("EMP01") && all.contains("EMP02") && all.contains("EMP03"), all);
 		String grants = call("GET", "/api/reports/grant-sharing", dean, null).body();
 		assertTrue(grants.contains("G1") && !grants.contains("Draft only"), grants);
+		assertFalse(grants.contains("Awaiting review"), "management does not see unreviewed grants");
+		assertTrue(call("GET", "/api/reports/grant-sharing", service, null).body().contains("Awaiting review"), "the Office does");
 	}
 
 	@Test
 	void grantReportsUseTheChosenDateBasisAndIgnoreDrafts() throws Exception {
 		setup();
 		String byType = call("GET", "/api/reports/grant-type", service, null).body();
-		assertTrue(byType.contains("[\"Research\",1,1000.00,800.00]"), byType);
+		assertTrue(byType.contains("[\"Research\",2,2000.00,800.00]"), byType); // the Office counts the unreviewed grant too
 		assertTrue(call("GET", "/api/reports/grant-year-received", service, null).body().contains("[2025,800.00]"));
 		assertTrue(call("GET", "/api/reports/grant-type?basis=sanctioned&from=2025-05-01&to=2025-07-01", service, null).body().contains("Research"));
 		assertFalse(call("GET", "/api/reports/grant-type?basis=sanctioned&from=2026-01-01", service, null).body().contains("Research"));
@@ -163,7 +168,7 @@ class ReportTest {
 		setup();
 		var ok = call("GET", "/api/researchers/lookup?kind=employee&value=EMP01", service, null);
 		assertEquals(200, ok.statusCode());
-		assertTrue(ok.body().contains("Zeta Campus") && ok.body().contains("Physics") && ok.body().contains("\"grants\":1"), ok.body());
+		assertTrue(ok.body().contains("Zeta Campus") && ok.body().contains("Physics") && ok.body().contains("\"grants\":2"), ok.body());
 		assertEquals(200, call("GET", "/api/researchers/lookup?kind=orcid&value=0000-0001", service, null).statusCode());
 		assertEquals(200, call("GET", "/api/researchers/lookup?kind=scopus&value=S1", service, null).statusCode());
 		assertEquals(404, call("GET", "/api/researchers/lookup?kind=employee&value=EMP01", tokX, null).statusCode());   // another department's researcher

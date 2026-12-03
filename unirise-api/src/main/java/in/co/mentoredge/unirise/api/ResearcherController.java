@@ -26,8 +26,10 @@ public class ResearcherController {
 
 	@GetMapping
 	List<Researcher> list(HttpServletRequest req) {
-		var v = access.visible(access.actor(req));
-		if (v.all()) return db.sql(COLS + " ORDER BY id").query(Researcher.class).list();
+		Actor a = access.actor(req);
+		var v = access.visible(a);
+		// Management sees current faculty only (former faculty are kept for the Office, G35).
+		if (v.all()) return db.sql(COLS + (a.isManagement() ? " WHERE active" : "") + " ORDER BY id").query(Researcher.class).list();
 		if (v.ids().isEmpty()) return List.of();
 		return db.sql(COLS + " WHERE id IN (:ids) ORDER BY id").param("ids", v.ids()).query(Researcher.class).list();
 	}
