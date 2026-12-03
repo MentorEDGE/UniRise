@@ -110,14 +110,15 @@ public class ReportController {
 			// Management sees sanctioned grants only; submitted ones await the Office's review.
 			with = "WITH gr AS (SELECT g.* FROM research_grant g WHERE g.status IN " + (basis.equals("sanctioned") || a.isManagement() ? "('sanctioned')" : "('submitted','sanctioned')")
 				+ (a.isManagement() ? " AND g.owner_id IN (SELECT id FROM researcher WHERE active)" : "") + (v.all() ? "" : " AND g.owner_id IN (:ids)") + (from == null ? "" : " AND g." + dateCol + " >= :from") + (to == null ? "" : " AND g." + dateCol + " <= :to") + "), "
-				+ "gl AS (SELECT grant_id, researcher_id FROM grant_investigator WHERE is_lead), " + RU;
+				+ "gl AS (SELECT grant_id, researcher_id FROM grant_investigator WHERE is_lead" + (a.isManagement() ? " AND researcher_id IN (SELECT id FROM researcher WHERE active)" : "") + "), " + RU;
 		} else {
 			with = "WITH pubs AS (SELECT p.* FROM publication p WHERE p.entry_status = 'approved'"
 				+ (a.isManagement() ? " AND p.owner_id IN (SELECT id FROM researcher WHERE active)" : "")
 				+ (v.all() ? "" : " AND (p.owner_id IN (:ids) OR p.id IN (SELECT publication_id FROM publication_author WHERE researcher_id IN (:ids)))")
-				+ (from == null ? "" : " AND p.pub_year >= :fy") + (to == null ? "" : " AND p.pub_year <= :ty") + "), " + AU.replace("{AU}", v.all() ? "" : " AND a.researcher_id IN (:ids)") + ", " + RU; // co-authors outside the caller's slice are not listed
+				+ (from == null ? "" : " AND p.pub_year >= :fy") + (to == null ? "" : " AND p.pub_year <= :ty") + "), " + AU.replace("{AU}", (v.all() ? "" : " AND a.researcher_id IN (:ids)") + (a.isManagement() ? " AND a.researcher_id IN (SELECT id FROM researcher WHERE active)" : "")) + ", " + RU; // co-authors outside the caller's slice are not listed
 		}
-		var q = db.sql(with + " " + spec.sql().replace("{GI}", v.all() ? "" : " AND (gi.researcher_id IS NULL OR gi.researcher_id IN (:ids))"));
+		var q = db.sql(with + " " + spec.sql().replace("{GI}", (v.all() ? "" : " AND (gi.researcher_id IS NULL OR gi.researcher_id IN (:ids))")
+			+ (a.isManagement() ? " AND (gi.researcher_id IS NULL OR gi.researcher_id IN (SELECT id FROM researcher WHERE active))" : "")));
 		if (!v.all()) q = q.param("ids", v.ids().isEmpty() ? java.util.Set.of(-1L) : v.ids());
 		if (from != null) q = q.param("from", from).param("fy", from.getYear());
 		if (to != null) q = q.param("to", to).param("ty", to.getYear());
