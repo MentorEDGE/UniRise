@@ -2,6 +2,7 @@ package in.co.mentoredge.unirise.api;
 
 import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api")
 public class ProgressController {
+	private static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 	public record Milestone(long id, long scholarId, String stage, LocalDate dueDate, LocalDate completedAt, Long approvedBy, LocalDate approvedOn, String feedback, String status) {}
 	public record NewMilestone(long scholarId, String stage, LocalDate dueDate) {}
 	public record Feedback(String feedback) {}
@@ -126,15 +128,17 @@ public class ProgressController {
 		var visible = access.visible(a);
 		int escalation = db.sql("SELECT escalation_days FROM tenant_settings").query(Integer.class).single();
 		record Due(long id, long scholarId, String name, String stage, LocalDate dueDate) {}
+		LocalDate today = LocalDate.now(INDIA); // one date for the query and the counts (the server clock is UTC)
 		List<Due> due = db.sql("""
 			SELECT m.id, m.scholar_id, r.name, m.stage, m.due_date FROM milestone m JOIN researcher r ON r.id = m.scholar_id
-			WHERE m.completed_at IS NULL AND m.due_date <= current_date + 14 ORDER BY m.due_date""")
+			WHERE m.completed_at IS NULL AND m.due_date <= :cutoff ORDER BY m.due_date""")
+			.param("cutoff", today.plusDays(14))
 			.query((rs, n) -> new Due(rs.getLong("id"), rs.getLong("scholar_id"), rs.getString("name"), rs.getString("stage"), rs.getObject("due_date", LocalDate.class))).list();
 		boolean supervisorView = a.isAdmin() || a.isManagement(); // parked module (D3)
 		List<Reminder> out = new ArrayList<>();
 		for (Due d : due) {
 			if (!visible.allows(d.scholarId())) continue;
-			int late = (int) java.time.temporal.ChronoUnit.DAYS.between(d.dueDate(), LocalDate.now());
+			int late = (int) java.time.temporal.ChronoUnit.DAYS.between(d.dueDate(), today);
 			String level = late > escalation ? "escalated" : late > 0 ? "overdue" : "soon";
 			boolean mine = a.researcherId() != null && (a.researcherId() == d.scholarId() || access.isActiveMentor(a.researcherId(), d.scholarId()));
 			if (!mine && !(level.equals("escalated") && supervisorView)) continue; // heads only hear about escalated ones
