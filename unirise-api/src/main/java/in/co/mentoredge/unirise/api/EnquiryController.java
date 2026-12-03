@@ -20,13 +20,14 @@ public class EnquiryController {
 	private static final String EMAIL = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
 	private final JdbcClient control;
 	private final EnquiryMail mail;
+	private final SignInThrottle throttle;
 
-	public EnquiryController(@Qualifier("controlJdbc") JdbcClient control, EnquiryMail mail) { this.control = control; this.mail = mail; }
+	public EnquiryController(@Qualifier("controlJdbc") JdbcClient control, EnquiryMail mail, SignInThrottle throttle) { this.control = control; this.mail = mail; this.throttle = throttle; }
 
 	@PostMapping("/api/enquiries")
 	ResponseEntity<?> enquire(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest req) {
 		String key = "enquiry:" + req.getRemoteAddr();
-		if (control.sql("SELECT count(*) FROM sign_in_failure WHERE key = :k AND failures >= 5 AND window_end > now()").param("k", key).query(Long.class).single() > 0) {
+		if (!throttle.admit(key, 5, 60)) { // counted before the form is read, so concurrent submissions cannot slip past
 			return AuthController.error(HttpStatus.TOO_MANY_REQUESTS, "Too many enquiries from this connection. Please try again later or email corporate@mentoredge.co.in.");
 		}
 		Map<String, Object> b = body == null ? Map.of() : body;
@@ -46,10 +47,6 @@ public class EnquiryController {
 		String phone = (String) e.get("phone");
 		if (!phone.isEmpty() && !phone.matches("[+\\d][\\d\\s()-]{6,}")) return AuthController.error(HttpStatus.BAD_REQUEST, "Enter a valid phone number.");
 		if (!"yes".equals(b.get("consent")) && !Boolean.TRUE.equals(b.get("consent"))) return AuthController.error(HttpStatus.BAD_REQUEST, "Please agree that we may contact you about this enquiry.");
-		control.sql("""
-			INSERT INTO sign_in_failure(key, failures, window_end) VALUES (:k, 1, now() + interval '60 minutes')
-			ON CONFLICT (key) DO UPDATE SET failures = CASE WHEN sign_in_failure.window_end > now() THEN sign_in_failure.failures + 1 ELSE 1 END,
-			window_end = CASE WHEN sign_in_failure.window_end > now() THEN sign_in_failure.window_end ELSE now() + interval '60 minutes' END""").param("k", key).update();
 		long id = control.sql("INSERT INTO enquiry(data, delivery_note) VALUES (CAST(:d AS jsonb), :n) RETURNING id")
 			.param("d", Json.write(e)).param("n", mail.on() ? "sending" : "email not configured here; stored only").query(Long.class).single();
 		mail.send(id); // stored already: a failed email is retried later and never fails the request

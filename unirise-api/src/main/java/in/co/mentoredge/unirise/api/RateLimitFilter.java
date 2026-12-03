@@ -23,6 +23,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
 public class RateLimitFilter extends OncePerRequestFilter {
 	private final int perMinute, writesPerMinute, perAddressPerMinute;
+	private static final java.util.List<String> PUBLIC = java.util.List.of("/api/login", "/api/password/", "/api/enquiries", "/api/sso/");
 	private final ConcurrentHashMap<String, AtomicInteger> counts = new ConcurrentHashMap<>();
 	private volatile long window = currentWindow();
 
@@ -45,8 +46,12 @@ public class RateLimitFilter extends OncePerRequestFilter {
 		long w = currentWindow();
 		if (w != window) { synchronized (this) { if (w != window) { counts.clear(); window = w; } } }
 		String sid = ApiKeyFilter.cookie(req);
-		String who = sid != null && !sid.isEmpty() ? "s:" + Integer.toHexString(sid.hashCode()) + sid.length() : "a:" + req.getRemoteAddr();
-		boolean write = !"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod());
+		// Public endpoints (sign-in, reset, enquiries, SSO) count per address: a new cookie per request must not reset the count.
+		// Everything else counts per signed-in session, so a whole office behind one address is not throttled together.
+		boolean publicEndpoint = PUBLIC.stream().anyMatch(req.getRequestURI()::startsWith);
+		String who = publicEndpoint || sid == null || sid.isEmpty() ? "a:" + req.getRemoteAddr() : "s:" + Integer.toHexString(sid.hashCode()) + sid.length();
+		// Sign-in is not a change here: the sign-in throttle limits guesses, and a whole campus signs in from one address.
+		boolean write = !"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()) && !req.getRequestURI().startsWith("/api/login");
 		int all = counts.computeIfAbsent(who, (k) -> new AtomicInteger()).incrementAndGet();
 		int writes = write ? counts.computeIfAbsent(who + ":w", (k) -> new AtomicInteger()).incrementAndGet() : 0;
 		int limit = who.startsWith("a:") ? perAddressPerMinute : perMinute;

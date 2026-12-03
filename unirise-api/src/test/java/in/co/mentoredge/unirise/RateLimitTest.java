@@ -54,4 +54,12 @@ class RateLimitTest {
 			&& api.call("GET", "/api/session", Caller.NOBODY, null).statusCode() == 429;
 		assertTrue(addressRefused, "an address over the limit is refused");
 	}
+
+	@Test
+	void aNewCookiePerRequestDoesNotResetThePublicLimit() throws Exception {
+		TestApi api = new TestApi(port);
+		boolean refused = false;
+		for (int i = 0; i < 700 && !refused; i++) refused = api.call("GET", "/api/sso/providers", new Caller(null, "unirise_sid=c" + i), null).statusCode() == 429;
+		assertTrue(refused, "public endpoints count per address, whatever cookie is sent");
+	}
 }

@@ -155,7 +155,7 @@ class SignInAndUserManagementTest {
 					java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode();
 			} catch (Exception e) { throw new RuntimeException(e); }
 		};
-		for (int i = 0; i < 20; i++) assertEquals(401, from.apply("203.0.113.7", "guess" + i + "@abc.example"));   // different emails, one address
+		for (int i = 0; i < 100; i++) assertEquals(401, from.apply("203.0.113.7", "guess" + i + "@abc.example"));   // different emails, one address
 		assertEquals(429, from.apply("203.0.113.7", "guess-new@abc.example"));
 		assertEquals(401, from.apply("198.51.100.9", "guess-new@abc.example"));                                       // another person behind the same load balancer is not affected
 		control.sql("DELETE FROM sign_in_failure").update();
