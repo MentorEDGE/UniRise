@@ -51,7 +51,7 @@ public class RateLimitFilter extends OncePerRequestFilter {
 		boolean publicEndpoint = PUBLIC.stream().anyMatch(req.getRequestURI()::startsWith);
 		String who = publicEndpoint || sid == null || sid.isEmpty() ? "a:" + req.getRemoteAddr() : "s:" + Integer.toHexString(sid.hashCode()) + sid.length();
 		// Sign-in is not a change here: the sign-in throttle limits guesses, and a whole campus signs in from one address.
-		boolean write = !"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()) && !req.getRequestURI().startsWith("/api/login");
+		boolean write = !"GET".equals(req.getMethod()) && !"HEAD".equals(req.getMethod()) && !java.util.Set.of("/api/login", "/api/login/2fa").contains(req.getRequestURI());
 		int all = counts.computeIfAbsent(who, (k) -> new AtomicInteger()).incrementAndGet();
 		int writes = write ? counts.computeIfAbsent(who + ":w", (k) -> new AtomicInteger()).incrementAndGet() : 0;
 		int limit = who.startsWith("a:") ? perAddressPerMinute : perMinute;

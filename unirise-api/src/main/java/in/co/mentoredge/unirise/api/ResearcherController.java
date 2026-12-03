@@ -42,7 +42,7 @@ public class ResearcherController {
 		Actor a = access.actor(req);
 		String col = switch (kind) { case "employee" -> "employee_id"; case "orcid" -> "orcid"; case "scopus" -> "scopus_id"; default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST); };
 		Researcher r = db.sql(COLS + " WHERE " + col + " = :v").param("v", value.trim()).query(Researcher.class).optional().orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
-		if (!access.visible(a).allows(r.id())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		if (!visibleTo(a, r.id())) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		var unit = db.sql("""
 			SELECT ou.name AS department, (SELECT cu.name FROM org_unit_closure c JOIN org_unit cu ON cu.id = c.ancestor_id WHERE c.descendant_id = ou.id AND cu.type = 'campus' ORDER BY c.depth DESC LIMIT 1) AS institute
 			FROM appointment ap JOIN org_unit ou ON ou.id = ap.org_unit_id WHERE ap.researcher_id = :r AND ap.valid_from <= current_date AND (ap.valid_to IS NULL OR ap.valid_to >= current_date) ORDER BY ap.id LIMIT 1""")
@@ -53,11 +53,17 @@ public class ResearcherController {
 		return new Lookup(r, unit[0], unit[1], pubs, grants);
 	}
 
+	/** Visible to the caller; management sees current faculty only (former faculty are kept for the Office, G35). */
+	private boolean visibleTo(Actor a, long id) {
+		if (!access.visible(a).allows(id)) return false;
+		return !a.isManagement() || db.sql("SELECT active FROM researcher WHERE id = :id").param("id", id).query(Boolean.class).optional().orElse(false);
+	}
+
 	/** Not visible and not found look the same, so existence is never revealed. */
 	@GetMapping("/{id}")
 	Researcher get(@PathVariable long id, HttpServletRequest req) {
 		Actor a = access.actor(req);
-		if (!access.visible(a).allows(id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
+		if (!visibleTo(a, id)) throw new ResponseStatusException(HttpStatus.NOT_FOUND);
 		Researcher r = db.sql(COLS + " WHERE id = :id").param("id", id).query(Researcher.class).optional()
 			.orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
 		return r;

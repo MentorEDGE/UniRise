@@ -99,6 +99,8 @@ class InstitutionApiTest {
 		assertTrue(list(mgmt, "faculty").stream().noneMatch(f -> f.get("id").equals("EMP1009")));
 		assertFalse(api.call("GET", "/api/researchers", director(), null).body().contains("EMP1009"), "management: current faculty only, on the older list too");
 		assertTrue(api.call("GET", "/api/researchers", office(), null).body().contains("EMP1009"), "the Office keeps former faculty");
+		assertEquals(404, api.call("GET", "/api/researchers/lookup?kind=employee&value=EMP1009", director(), null).statusCode(), "management cannot look up former faculty either");
+		assertEquals(200, api.call("GET", "/api/researchers/lookup?kind=employee&value=EMP1009", office(), null).statusCode());
 		assertTrue(list(mgmt, "biodata").stream().noneMatch(b -> b.get("facultyId").equals("EMP1009")));
 		assertEquals(List.of(), mgmt.get("profileChanges"));
 		// faculty: only records they are credited on; colleagues by name only
