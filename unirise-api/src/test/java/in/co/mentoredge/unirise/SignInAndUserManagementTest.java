@@ -243,6 +243,19 @@ class SignInAndUserManagementTest {
 	}
 
 	@Test
+	void aLeaversEmailIsFreedOnlyAfterDeactivation() throws Exception {
+		setup();
+		Caller office = api.signIn(abc.officeEmail(), abc.officePassword());
+		String[] leaver = api.createUser(office, "management", "Leaver", "reused@abc.example", null, null);
+		assertEquals(400, api.call("POST", "/api/office/users/" + leaver[0] + "/release", office, null).statusCode(), "deactivate first");
+		assertEquals(200, api.call("POST", "/api/office/users/" + leaver[0] + "/status", office, "{\"status\":\"deactivated\",\"reason\":\"Left the institution\"}").statusCode());
+		assertEquals(200, api.call("POST", "/api/office/users/" + leaver[0] + "/release", office, null).statusCode());
+		assertEquals(401, api.login("reused@abc.example", leaver[1]).statusCode(), "the old password no longer opens the old account");
+		String[] newcomer = api.createUser(office, "management", "Newcomer", "reused@abc.example", null, null); // the mailbox is free again
+		assertEquals(200, api.login("reused@abc.example", newcomer[1]).statusCode());
+	}
+
+	@Test
 	void theOldModelsEndpointsAreParked() throws Exception {
 		setup();
 		Caller office = api.signIn(abc.officeEmail(), abc.officePassword());

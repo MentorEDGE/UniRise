@@ -195,6 +195,22 @@ public class UserController {
 		return ResponseEntity.ok(Map.of("ok", true));
 	}
 
+	/** Someone has left: frees their email and single sign-in link so the mailbox can be given to a new person. Deactivated accounts only. */
+	@PostMapping("/users/{id}/release")
+	ResponseEntity<?> release(@PathVariable long id, HttpServletRequest req) {
+		Actor office = access.actor(req);
+		access.requireAdmin(office);
+		Target t = target(id, office);
+		if (!"deactivated".equals(db.sql("SELECT status FROM app_user WHERE id = :u").param("u", id).query(String.class).single()))
+			return AuthController.error(HttpStatus.BAD_REQUEST, "Deactivate the account before releasing it.");
+		String placeholder = "released." + institutionId() + "." + id + "@released.invalid"; // .invalid never receives mail
+		control.sql("UPDATE account_login SET email = :p, sso_google = NULL, sso_microsoft = NULL WHERE institution_id = :i AND app_user_id = :u")
+			.param("p", placeholder).param("i", institutionId()).param("u", id).update();
+		db.sql("UPDATE app_user SET email = :p WHERE id = :u").param("p", placeholder).param("u", id).update();
+		log.record(office, "Account released", t.email(), "email and single sign-in link freed");
+		return ResponseEntity.ok(Map.of("ok", true));
+	}
+
 	/** Moves an account between Faculty and Top-Level Management; signs the person out. */
 	@PostMapping("/users/{id}/role")
 	ResponseEntity<?> role(@PathVariable long id, @RequestBody(required = false) RoleChange c, HttpServletRequest req) {
