@@ -9,6 +9,8 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Configuration
 @EnableConfigurationProperties(AppProperties.class)
@@ -39,4 +41,8 @@ public class DataSourceConfig {
 	/** The only way code reaches tenant data; every call goes through TenantContext. */
 	@Bean
 	JdbcClient tenantJdbc(TenantRoutingDataSource ds) { return JdbcClient.create(ds); }
+
+	/** Runs several tenant writes as one unit: all of them are saved, or none. */
+	@Bean
+	TransactionTemplate tenantTransactions(TenantRoutingDataSource ds) { return new TransactionTemplate(new DataSourceTransactionManager(ds)); }
 }

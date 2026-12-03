@@ -17,6 +17,7 @@ import java.util.Set;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Service;
 
 /**
@@ -69,13 +70,15 @@ public class Records {
 	}
 
 	private final JdbcClient db;
+	private final TransactionTemplate tx;
 	private final InstitutionSettings settings;
 	private final UploadCleanup uploads;
 	private final Notifier notifier;
 	private final DecisionMail decisionMail;
 	@org.springframework.beans.factory.annotation.Autowired private Webhooks webhooks;
 
-	public Records(@Qualifier("tenantJdbc") JdbcClient db, InstitutionSettings settings, UploadCleanup uploads, Notifier notifier, DecisionMail decisionMail) {
+	public Records(@Qualifier("tenantJdbc") JdbcClient db, TransactionTemplate tx, InstitutionSettings settings, UploadCleanup uploads, Notifier notifier, DecisionMail decisionMail) {
+		this.tx = tx;
 		this.db = db;
 		this.settings = settings;
 		this.uploads = uploads;
@@ -192,7 +195,13 @@ public class Records {
 		Map<String, Object> data = sanitize(kind, input);
 		// A file belongs to this institution's uploads only (its key starts with the institution).
 		String tenant = in.co.mentoredge.unirise.tenancy.TenantContext.require();
-		for (Object f : Json.arr(data.get("attachments"))) if (!Json.str(Json.obj(f).get("key")).startsWith(tenant + "/")) throw invalid("That file belongs to another institution.");
+		// A key holds the uploader's user id (tenant/userId/…): attach only your own uploads, or files already on this entry.
+		java.util.Set<String> onEntry = existing == null ? java.util.Set.of() : UploadCleanup.keysOf(existing);
+		for (Object f : Json.arr(data.get("attachments"))) {
+			String key = Json.str(Json.obj(f).get("key"));
+			if (!key.startsWith(tenant + "/")) throw invalid("That file belongs to another institution.");
+			if (!key.startsWith(tenant + "/" + a.userId() + "/") && !onEntry.contains(key)) throw invalid("That file was uploaded by someone else.");
+		}
 		// Funding outcomes belong to the Office of Research: keep what is stored.
 		if (kind.equals("grants")) for (String k : List.of("outcome", "sanctionDate", "sanctionedAmount", "receivedAmount")) {
 			Object def = k.equals("outcome") ? "Applied" : k.equals("sanctionDate") ? "" : (Object) 0L;
@@ -208,14 +217,16 @@ public class Records {
 		Map<String, Object> custom = custom(kind, input.get("custom"), submit);
 
 		String at = now();
-		if (existing == null) {
-			db.sql("INSERT INTO record(id, kind, owner, status, data, custom, created_at, updated_at) VALUES (:id, :k, :o, :s, CAST(:d AS jsonb), CAST(:c AS jsonb), CAST(:at AS timestamptz), CAST(:at AS timestamptz))")
-				.param("id", newId).param("k", kind).param("o", me).param("s", status).param("d", Json.write(data)).param("c", Json.write(custom)).param("at", at).update();
-		} else {
-			db.sql("UPDATE record SET status = :s, data = CAST(:d AS jsonb), custom = CAST(:c AS jsonb), updated_at = CAST(:at AS timestamptz), version = version + 1 WHERE id = :id")
-				.param("s", status).param("d", Json.write(data)).param("c", Json.write(custom)).param("at", at).param("id", newId).update();
-		}
-		setCredits(kind, newId, rec);
+		tx.executeWithoutResult(s -> { // the record and its credits are saved together, or not at all
+			if (existing == null) {
+				db.sql("INSERT INTO record(id, kind, owner, status, data, custom, created_at, updated_at) VALUES (:id, :k, :o, :s, CAST(:d AS jsonb), CAST(:c AS jsonb), CAST(:at AS timestamptz), CAST(:at AS timestamptz))")
+					.param("id", newId).param("k", kind).param("o", me).param("s", status).param("d", Json.write(data)).param("c", Json.write(custom)).param("at", at).update();
+			} else {
+				db.sql("UPDATE record SET status = :s, data = CAST(:d AS jsonb), custom = CAST(:c AS jsonb), updated_at = CAST(:at AS timestamptz), version = version + 1 WHERE id = :id")
+					.param("s", status).param("d", Json.write(data)).param("c", Json.write(custom)).param("at", at).param("id", newId).update();
+			}
+			setCredits(kind, newId, rec);
+		});
 		if (existing != null) { // files taken off the entry are removed from storage
 			var gone = UploadCleanup.keysOf(existing);
 			gone.removeAll(UploadCleanup.keysOf(data));
@@ -390,12 +401,14 @@ public class Records {
 		if (decision.equals("Approved")) pendingEndorsement(kind, r).ifPresent(p -> { throw invalid("This entry is waiting for endorsement by the " + STEP_NAME.get(p.step()) + " (" + p.approverName() + "). You can approve it after that, or request changes now."); });
 		String at = now();
 		if (status.equals("Submitted")) event(id, at, a.name(), "Review started", null); // every decision passes through review
-		if (kind.equals("seedMoney") && decision.equals("Approved") && sanctionedAmount != null) {
-			if (Json.dbl(sanctionedAmount) < 0) throw invalid("Sanctioned amount cannot be negative.");
-			db.sql("UPDATE record SET data = jsonb_set(data, '{sanctionedAmount}', to_jsonb(CAST(:v AS numeric))) WHERE id = :id").param("v", Json.dbl(sanctionedAmount)).param("id", id).update();
-		}
-		db.sql("UPDATE record SET status = :s, updated_at = CAST(:at AS timestamptz) WHERE id = :id").param("s", decision).param("at", at).param("id", id).update();
-		event(id, at, a.name(), decision.equals("Approved") ? "Approved" : decision.equals("Rework") ? "Returned for correction" : "Rejected", note);
+		if (kind.equals("seedMoney") && decision.equals("Approved") && sanctionedAmount != null && Json.dbl(sanctionedAmount) < 0) throw invalid("Sanctioned amount cannot be negative.");
+		tx.executeWithoutResult(s -> { // the decision, its amount and the history entry are recorded together
+			if (kind.equals("seedMoney") && decision.equals("Approved") && sanctionedAmount != null) {
+				db.sql("UPDATE record SET data = jsonb_set(data, '{sanctionedAmount}', to_jsonb(CAST(:v AS numeric))) WHERE id = :id").param("v", Json.dbl(sanctionedAmount)).param("id", id).update();
+			}
+			db.sql("UPDATE record SET status = :s, updated_at = CAST(:at AS timestamptz) WHERE id = :id").param("s", decision).param("at", at).param("id", id).update();
+			event(id, at, a.name(), decision.equals("Approved") ? "Approved" : decision.equals("Rework") ? "Returned for correction" : "Rejected", note);
+		});
 		String label = Notifier.LABEL.get(kind), owner = (String) r.get("facultyId");
 		notifier.faculty(owner, (decision.equals("Approved") ? "Approved: " : decision.equals("Rework") ? "Changes requested: " : "Not approved: ") + label.toLowerCase() + " " + id,
 			Notifier.nameOf(r) + (note.isEmpty() ? "" : " · " + note), decision.equals("Rework") ? "/submissions" : "/submissions");

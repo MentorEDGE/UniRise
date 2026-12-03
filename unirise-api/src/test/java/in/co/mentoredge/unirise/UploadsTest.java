@@ -128,6 +128,11 @@ class UploadsTest {
 		// A key from another institution is refused.
 		var foreign = api.call("POST", "/api/records/publications", fac, rec.replace("\"key\":\"upl/", "\"key\":\"abc/"));
 		assertEquals(400, foreign.statusCode(), foreign.body());
+		// A co-author cannot attach someone else's upload, even with its key.
+		var theirs = api.call("POST", "/api/records/publications", other,
+			rec.replace("\"code\":\"UPL001\",\"name\":\"Asha Rao\"", "\"code\":\"UPL002\",\"name\":\"Ravi Iyer\"").replace("10.5555/uploads", "10.5555/theirs"));
+		assertEquals(400, theirs.statusCode(), theirs.body());
+		assertTrue(theirs.body().contains("uploaded by someone else"), theirs.body());
 
 		// A9: not scanned yet, or flagged, means no link even for the owner.
 		var waiting = download(fac, key);
