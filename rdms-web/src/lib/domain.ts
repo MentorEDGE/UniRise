@@ -311,7 +311,9 @@ function cleanBiodata(b: Biodata, prev: Biodata | undefined, by: string): Biodat
   const old = prev?.scholar ?? EMPTY_SCHOLAR;
   const changed = m.citations !== old.citations || m.hIndex !== old.hIndex || m.i10Index !== old.i10Index;
   const scholar = changed ? { ...m, updatedAt: now(), updatedBy: by } : old;
-  const photo = str(b.photo, 400_000);
+  const photo = str(b.photo, Infinity);
+  // Refused rather than cut short: a shortened image would be saved broken. Photos are resized well below this.
+  if (photo.length > 400_000) throw invalid('The photograph is too large (at most about 290 KB). Choose a smaller image.');
   if (photo && !PHOTO.test(photo)) throw invalid('The photograph must be a JPEG, PNG or WebP image.');
   const sdgs = [...new Set(Array.isArray(b.sdgs) ? b.sdgs.filter((n) => Number.isInteger(n) && n >= 1 && n <= 17) : [])].sort((x, y) => x - y);
   const scholarUrl = str(b.googleScholar, 300).trim();

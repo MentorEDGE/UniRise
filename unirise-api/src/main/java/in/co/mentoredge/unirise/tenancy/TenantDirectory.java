@@ -22,11 +22,11 @@ public class TenantDirectory {
 	}
 
 	public Optional<TenantInfo> bySlug(String slug) {
-		return control.sql(SELECT + " WHERE i.slug = :slug").param("slug", slug).query(this::map).optional();
+		return control.sql(SELECT + " WHERE i.slug = :slug").param("slug", slug).query(this::row).optional().map(this::withSecret);
 	}
 
 	public Optional<TenantInfo> byId(long id) {
-		return control.sql(SELECT + " WHERE i.id = :id").param("id", id).query(this::map).optional();
+		return control.sql(SELECT + " WHERE i.id = :id").param("id", id).query(this::row).optional().map(this::withSecret);
 	}
 
 	/** Display name of an institution (for sign-in responses). */
@@ -36,7 +36,7 @@ public class TenantDirectory {
 
 	public Optional<TenantInfo> byKeyHash(String keyHash) {
 		return control.sql(SELECT + " JOIN institution_credential c ON c.institution_id = i.id WHERE c.key_hash = :h AND c.revoked_at IS NULL")
-			.param("h", keyHash).query(this::map).optional();
+			.param("h", keyHash).query(this::row).optional().map(this::withSecret);
 	}
 
 	/** A live key's id, name and scope (full, read or sync), for the request filter (2026-12-01). */
@@ -56,21 +56,31 @@ public class TenantDirectory {
 	public Optional<TokenHit> byToken(String tokenHash, String kind) {
 		return control.sql(SELECT + " JOIN user_token t ON t.institution_id = i.id WHERE t.token_hash = :h AND t.kind = :k AND t.expires_at > now() AND (t.kind = 'session' OR t.used_at IS NULL)")
 			.param("h", tokenHash).param("k", kind)
-			.query((r, n) -> new TokenHit(map(r, n), 0)).optional()
-			.map(h -> new TokenHit(h.tenant(), control.sql("SELECT app_user_id FROM user_token WHERE token_hash = :h").param("h", tokenHash).query(Long.class).single()));
+			.query(this::row).optional().map(this::withSecret)
+			.map(t -> new TokenHit(t, control.sql("SELECT app_user_id FROM user_token WHERE token_hash = :h").param("h", tokenHash).query(Long.class).single()));
 	}
 
 	public java.util.List<TenantInfo> all() {
-		return control.sql(SELECT + " WHERE i.status NOT IN ('provisioning','closed') ORDER BY i.slug").query(this::map).list().stream().filter(java.util.Objects::nonNull).toList();
+		return control.sql(SELECT + " WHERE i.status NOT IN ('provisioning','closed') ORDER BY i.slug").query(this::row).list().stream().map(this::withSecret).filter(java.util.Objects::nonNull).toList();
 	}
 
-	private TenantInfo map(java.sql.ResultSet r, int n) throws java.sql.SQLException {
-		String slug = r.getString("slug");
-		// The password comes from the secret store (Secrets Manager on AWS), not from the control-plane database.
-		// As before, an institution with no stored password (a deleted one) is treated as not found.
-		String password = secrets.get(slug).orElse(null);
+	private record Row(long id, String slug, String status, String host, int port, String db, String user) {}
+
+	private Row row(java.sql.ResultSet r, int n) throws java.sql.SQLException {
+		return new Row(r.getLong("id"), r.getString("slug"), r.getString("status"), r.getString("db_host"), r.getInt("db_port"),
+			r.getString("db_name"), r.getString("db_user"));
+	}
+
+	/**
+	 * The password comes from the secret store (Secrets Manager on AWS), not from the control-plane database. It is looked
+	 * up only after the row has been read and its connection returned: looking it up inside the row mapper held one
+	 * connection while asking for a second, so a burst of sign-ins could take every connection and wait on itself
+	 * (found 2026-12-03: 12 sign-ins at once gave 500s after 30 seconds). As before, an institution with no stored
+	 * password (a deleted one) is treated as not found.
+	 */
+	private TenantInfo withSecret(Row x) {
+		String password = secrets.get(x.slug()).orElse(null);
 		if (password == null) return null;
-		return new TenantInfo(r.getLong("id"), slug, r.getString("status"), r.getString("db_host"), r.getInt("db_port"),
-			r.getString("db_name"), r.getString("db_user"), password, jdbcParams);
+		return new TenantInfo(x.id(), x.slug(), x.status(), x.host(), x.port(), x.db(), x.user(), password, jdbcParams);
 	}
 }

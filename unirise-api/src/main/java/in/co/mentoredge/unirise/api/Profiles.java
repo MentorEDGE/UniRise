@@ -214,7 +214,9 @@ public class Profiles {
 		Map<String, Object> old = prev == null ? Json.obj(blank(code).get("scholar")) : Json.obj(prev.get("scholar"));
 		boolean changed = !Objects.equals(cit, toLong(old.get("citations"))) || !Objects.equals(h, toLong(old.get("hIndex"))) || !Objects.equals(i10, toLong(old.get("i10Index")));
 		Map<String, Object> scholar = changed ? Json.of("citations", cit, "hIndex", h, "i10Index", i10, "updatedAt", Records.now(), "updatedBy", by) : old;
-		String photo = Json.str(b.get("photo"), 400_000);
+		String photo = Json.str(b.get("photo"), Integer.MAX_VALUE);
+		// Refused rather than cut short: a shortened image would be saved broken. The website resizes photos well below this.
+		if (photo.length() > 400_000) throw invalid("The photograph is too large (at most about 290 KB). Choose a smaller image.");
 		if (!photo.isEmpty() && !photo.matches("data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+")) throw invalid("The photograph must be a JPEG, PNG or WebP image.");
 		TreeSet<Long> sdgs = new TreeSet<>();
 		for (Object x : Json.arr(b.get("sdgs"))) if (x instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue()) && n.longValue() >= 1 && n.longValue() <= 17) sdgs.add(n.longValue());

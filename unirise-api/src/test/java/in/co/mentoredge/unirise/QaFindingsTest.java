@@ -77,6 +77,22 @@ class QaFindingsTest {
 	}
 
 	@Test
+	void anOversizedPhotoIsRefusedNotCutShort() throws Exception {
+		TestApi api = new TestApi(port);
+		var inst = api.provision("qph", "office@qph.example");
+		Caller office = api.signIn(inst.officeEmail(), inst.officePassword());
+		api.create("/api/org-units", office, "{\"type\":\"department\",\"name\":\"Physics\"}");
+		Caller fac = api.faculty(office, "Meera Rao", "meera@qph.example", "QPH001", "Physics");
+		String big = "data:image/jpeg;base64," + "A".repeat(400_000);
+		var bad = api.call("POST", "/api/profile-changes", fac, "{\"biodata\":{\"photo\":\"" + big + "\"},\"contact\":{\"email\":\"meera@qph.example\"},\"submit\":true}");
+		assertEquals(400, bad.statusCode(), "a photo over the limit is refused, not saved shortened (and broken)");
+		assertTrue(bad.body().contains("too large"), bad.body());
+		String ok = "data:image/jpeg;base64," + "A".repeat(40_000);
+		var good = api.call("POST", "/api/profile-changes", fac, "{\"biodata\":{\"photo\":\"" + ok + "\"},\"contact\":{\"email\":\"meera@qph.example\"},\"submit\":true}");
+		assertEquals(200, good.statusCode(), good.body());
+	}
+
+	@Test
 	void notificationsReachTheRightPeopleAndCanBeMarkedRead() throws Exception {
 		TestApi api = new TestApi(port);
 		var inst = api.provision("qan", "office@qan.example");
@@ -106,5 +122,27 @@ class QaFindingsTest {
 		// someone else's ids are ignored
 		assertTrue(api.call("POST", "/api/notifications/read", ravi, "{\"ids\":[" + noteId + "]}").body().contains("\"unread\":1"));
 		assertEquals(401, api.call("GET", "/api/notifications", Caller.NOBODY, null).statusCode());
+	}
+	@org.springframework.beans.factory.annotation.Autowired in.co.mentoredge.unirise.tenancy.AppProperties appProps;
+
+	/**
+	 * Found 2026-12-03: looking up an institution fetched its database password while the row's connection was still
+	 * open, so a burst of sign-ins could hold every control-plane connection while each waited for one more. With a
+	 * single connection, the lookup must still succeed rather than wait on itself.
+	 */
+	@Test
+	void anInstitutionLookupNeedsOnlyOneConnectionAtATime() throws Exception {
+		new TestApi(port).provision("qpl", "office@qpl.example");
+		var cfg = new com.zaxxer.hikari.HikariConfig();
+		cfg.setJdbcUrl(PG.getJdbcUrl()); cfg.setUsername(PG.getUsername()); cfg.setPassword(PG.getPassword());
+		cfg.setMaximumPoolSize(1); cfg.setConnectionTimeout(2000);
+		try (var one = new com.zaxxer.hikari.HikariDataSource(cfg)) {
+			var control = org.springframework.jdbc.core.simple.JdbcClient.create(one);
+			var dir = new in.co.mentoredge.unirise.tenancy.TenantDirectory(control, appProps, new in.co.mentoredge.unirise.tenancy.SecretStore.Database(control));
+			var found = dir.bySlug("qpl");
+			assertTrue(found.isPresent(), "found with one connection");
+			assertTrue(dir.byId(found.get().id()).isPresent());
+			assertTrue(dir.all().stream().anyMatch(t -> t.slug().equals("qpl")));
+		}
 	}
 }

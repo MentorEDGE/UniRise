@@ -126,6 +126,7 @@ describe('workflow rules', () => {
     const b = rules.normalizeBiodata(before);
     const contact = { email: f.email, phone: '9000000000', orcid: f.orcid, scopusId: f.scopusId };
     expect(() => rules.proposeProfileChange(db, fac('EMP1001'), { biodata: b, contact: f }, true)).toThrow(/Nothing has changed/);
+    expect(() => rules.proposeProfileChange(db, fac('EMP1001'), { biodata: { ...b, photo: 'data:image/jpeg;base64,' + 'A'.repeat(400_000) }, contact: f }, true)).toThrow(/too large/);
     const id = rules.proposeProfileChange(db, fac('EMP1001'), { biodata: { ...b, summary: 'New biography' }, contact }, true);
     const pending = db.profileChanges.find((c) => c.id === id)!;
     expect(pending.status).toBe('Submitted');
