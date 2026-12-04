@@ -1,4 +1,5 @@
-import { lazy, Suspense, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
+import { lazyPart } from '../../lib/lazyPart';
 import { FollowMe } from '../../components/FollowMe';
 import type { ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
@@ -12,7 +13,7 @@ import { EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, SDGS, ipTypeLabel, lates
 import { RecordDetail } from './RecordDetail';
 import { NetworkGraph, outputsOf } from '../../components/network';
 
-const CollabMap = lazy(() => import('../../components/CollabMap'));
+const CollabMap = lazyPart(() => import('../../components/CollabMap'));
 
 type Tab = 'overview' | 'network' | 'projects' | 'publications' | 'grants' | 'fdps' | 'conferences' | 'awards' | 'ipr' | 'teaching' | 'engagement';
 type NetTab = 'graph' | 'map' | 'profiles' | 'units';

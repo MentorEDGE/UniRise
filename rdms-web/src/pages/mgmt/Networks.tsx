@@ -1,5 +1,6 @@
 import { plural } from '../../lib/analytics';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazyPart } from '../../lib/lazyPart';
+import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { NetworkGraph, SharedOutputs, forceLayout, outputsOf } from '../../components/network';
 import type { Edge, Output } from '../../components/network';
@@ -11,7 +12,7 @@ import { Tile } from './Analytics';
 import { RecordDetail } from '../shared/RecordDetail';
 import { hasSchools, inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
 
-const CollabMap = lazy(() => import('../../components/CollabMap'));
+const CollabMap = lazyPart(() => import('../../components/CollabMap'));
 const DEPT_COLORS = ['#7c3aed', '#db2777', '#d97706', '#0d9488', '#2563eb', '#65a30d', '#dc2626', '#0891b2', '#9333ea', '#ca8a04'];
 
 /**

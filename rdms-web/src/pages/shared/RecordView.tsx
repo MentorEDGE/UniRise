@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useState } from 'react';
+import { lazyPart } from '../../lib/lazyPart';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DataTable, Field, Input, PageTitle, Panel, Select, Tabs } from '../../components/ui';
 import { ENTITIES, listColumns } from '../../lib/entities';
@@ -12,7 +13,7 @@ import type { Focus } from '../../components/insights';
 import type { Conference } from '../../lib/types';
 import { inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
 
-const ConferenceMap = lazy(() => import('../../components/ConferenceMap'));
+const ConferenceMap = lazyPart(() => import('../../components/ConferenceMap'));
 
 const TITLES: Record<EntityKind, string> = {
   publications: 'Publications', grants: 'Grants & Fellowships', seedMoney: 'Seed Money', fdps: 'Faculty Development Programmes', conferences: 'Conferences', awards: 'Honours & Awards', ipr: 'Intellectual Property',
