@@ -545,7 +545,6 @@ export function saveSettings(db: DB, actor: Actor, s: Settings) {
     targets: nums(s.targets, db.settings.targets), weights: nums(s.weights, db.settings.weights),
     limits: cleanLimits(s.limits),
     reports: cleanReports(s.reports),
-    approvals: s.approvals ?? db.settings.approvals,
   };
 }
 

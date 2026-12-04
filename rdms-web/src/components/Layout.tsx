@@ -6,7 +6,7 @@ import { adminApi, logout, useStore } from '../lib/store';
 import { Logo } from './Logo';
 import { ThemeToggle } from './ThemeToggle';
 import type { EntityKind, Role, Settings } from '../lib/types';
-import { kindOn, isEndorser } from '../lib/types';
+import { kindOn } from '../lib/types';
 
 type MenuEntry = { label: string; to: string } | { label: string; action: 'logout' } | 'sep';
 interface MenuDef { label: string; to?: string; items?: MenuEntry[]; icon?: keyof typeof NAV_ICONS; /** hidden when the institution does not use this record type (G28) */ kind?: EntityKind }
@@ -46,15 +46,12 @@ const RECORD_MENUS: MenuDef[] = [
 const REPORTS: MenuDef = { label: 'Reports', icon: 'reports', items: [{ label: 'Annual Activity Report', to: '/reports/annual' }, 'sep', { label: 'Department Comparison', to: '/analytics/departments' }, { label: 'Participation & Compliance', to: '/analytics/participation' }] };
 
 /** The menu bar for a role, without the record types the institution does not use (G28). */
-export function menusFor(role: Role, pending: number, settings?: Settings, userId?: string): MenuDef[] {
+export function menusFor(role: Role, pending: number, settings?: Settings): MenuDef[] {
   const used = (m: MenuDef) => !m.kind || !settings || kindOn(settings, m.kind);
   // The NAAC and NIRF reports appear only for institutions that switch them on (2026-12-01).
   const accreditation: MenuEntry[] = [...(settings?.reports?.naac ? [{ label: 'NAAC Criterion III: Research', to: '/reports/naac' }] : []), ...(settings?.reports?.nirf ? [{ label: 'NIRF: Research Data', to: '/reports/nirf' }] : [])];
   const withAccreditation = (m: MenuDef): MenuDef => (m === REPORTS && accreditation.length && m.items ? { ...m, items: [m.items[0], ...accreditation, ...m.items.slice(1)] } : m);
-  const menus = roleMenus(role, pending).filter(used).map(withAccreditation);
-  // A Head of Department or Dean named for endorsement gets their queue (2026-12-01).
-  if (role === 'management' && settings && isEndorser(settings, userId)) menus.splice(1, 0, { label: 'Endorsements', icon: 'approvals', to: '/endorsements' });
-  return menus;
+  return roleMenus(role, pending).filter(used).map(withAccreditation);
 }
 
 function roleMenus(role: Role, pending: number): MenuDef[] {
@@ -82,7 +79,7 @@ function roleMenus(role: Role, pending: number): MenuDef[] {
       { label: `Approval${pending ? ` (${pending})` : ''}`, icon: 'approvals', to: '/approvals' },
       { label: 'Faculty', icon: 'faculty', items: [{ label: 'Find Profiles', to: '/faculty' }, { label: 'Faculty Performance', to: '/analytics/faculty' }, { label: 'Research Networks', to: '/networks' }] },
       ...RECORD_MENUS,
-      { label: 'Institution', icon: 'institution', items: [{ label: 'Institution & Departments', to: '/settings' }, { label: 'Custom Fields', to: '/settings/fields' }, { label: 'Option Lists', to: '/settings/lists' }, { label: 'Targets & Scoring', to: '/settings/targets' }, { label: 'Approval Steps', to: '/settings/approvals' }, { label: 'Reports', to: '/settings/reports' }, { label: 'Integrations', to: '/settings/integrations' }, { label: 'Single Sign-On', to: '/settings/sso' }, { label: 'Notices', to: '/settings/notices' }] },
+      { label: 'Institution', icon: 'institution', items: [{ label: 'Institution & Departments', to: '/settings' }, { label: 'Custom Fields', to: '/settings/fields' }, { label: 'Option Lists', to: '/settings/lists' }, { label: 'Targets & Scoring', to: '/settings/targets' }, { label: 'Reports', to: '/settings/reports' }, { label: 'Integrations', to: '/settings/integrations' }, { label: 'Single Sign-On', to: '/settings/sso' }, { label: 'Notices', to: '/settings/notices' }] },
       { label: 'User Management', icon: 'users', items: [{ label: 'Users', to: '/office/users' }, { label: 'Audit Log', to: '/office/audit' }] },
       REPORTS,
       SETTINGS,
@@ -196,7 +193,7 @@ export function Layout() {
           </span>
         </div>
       </header>
-      <NavBar menus={menusFor(user.role, user.role === 'office' ? pending : 0, db.settings, user.id)} />
+      <NavBar menus={menusFor(user.role, user.role === 'office' ? pending : 0, db.settings)} />
       <main><Outlet /></main>
     </div>
   );

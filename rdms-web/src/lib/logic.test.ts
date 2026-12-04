@@ -10,7 +10,6 @@ import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
 const createSeedXyz = () => DEMO_INSTITUTIONS.find((d) => d.inst.slug === 'xyz')!.seed;
 import type { DB, Fdp, Publication } from './types';
-import { isEndorser, pendingEndorsement } from './types';
 
 let db: DB;
 const mgmt: Actor = { userId: 'm', name: 'Dean', role: 'management' };
@@ -481,21 +480,5 @@ describe('accreditation reports (NAAC, NIRF)', () => {
   it('the Office switches reports off and accreditation reports on; only valid report ids are kept', () => {
     rules.saveSettings(db, office, { ...db.settings, reports: { hidden: ['pub-oa', 'pub-oa', 'Bad Id!', 'grt-all'], naac: true, nirf: false } });
     expect(db.settings.reports).toEqual({ hidden: ['pub-oa', 'grt-all'], naac: true, nirf: false });
-  });
-});
-
-describe('endorsement before approval', () => {
-  it('waits for the Head of Department, then the Dean, counting from the latest submission; a step with nobody is skipped', () => {
-    const s = { ...db.settings, schools: [{ name: 'School of Engineering', departments: ['Physics', 'Chemistry'] }],
-      approvals: { steps: { publications: ['hod', 'dean'] as ('hod' | 'dean')[] }, hods: { Physics: '7' }, deans: { 'School of Engineering': '9' } } };
-    const h = (...actions: string[]) => actions.map((action) => ({ action }));
-    expect(pendingEndorsement(s, 'publications', 'Physics', h('Created', 'Submitted'))).toEqual({ step: 'hod', userId: '7' });
-    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department'))).toEqual({ step: 'dean', userId: '9' });
-    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department', 'Endorsed by Dean'))).toBeNull();
-    expect(pendingEndorsement(s, 'publications', 'Physics', h('Submitted', 'Endorsed by Head of Department', 'Returned by Dean', 'Resubmitted'))).toEqual({ step: 'hod', userId: '7' });
-    expect(pendingEndorsement(s, 'publications', 'Chemistry', h('Submitted'))).toEqual({ step: 'dean', userId: '9' }); // no Head named for Chemistry
-    expect(pendingEndorsement(s, 'fdps', 'Physics', h('Submitted'))).toBeNull(); // no steps for FDPs
-    expect(isEndorser(s, '9')).toBe(true);
-    expect(isEndorser(s, '8')).toBe(false);
   });
 });

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Alert, Field, Input, NumberInput, PageTitle, Panel, Select, Tabs, TextArea, useToast } from '../../components/ui';
 import { hasSchools, schoolOf } from '../../lib/org';
-import { ENDORSE_NAME, ENTITY_LABEL, OPTION_LISTS, SEED_MONEY_MAX_LIMIT, kindOn, limitsOf, listOf } from '../../lib/types';
-import type { EndorseStep } from '../../lib/types';
+import { ENTITY_LABEL, OPTION_LISTS, SEED_MONEY_MAX_LIMIT, kindOn, limitsOf, listOf } from '../../lib/types';
 import type { AnyRecord, CustomField, EntityKind, ListKey } from '../../lib/types';
 
 const RECORD_KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
 import { DEFAULT_WEIGHTS } from '../../lib/seed';
 import { REPORT_GROUP_TITLE, REPORTS } from '../../lib/reports';
-import { addNotice, adminApi, deleteNotice, mailSender, saveSettings, useStore } from '../../lib/store';
+import { addNotice, deleteNotice, mailSender, saveSettings, useStore } from '../../lib/store';
 import type { MailSender } from '../../lib/store';
 import type { Settings, Targets, Weights } from '../../lib/types';
 import { MONTHS } from '../../lib/types';
@@ -134,53 +133,6 @@ export function TargetSettings() {
         <div className="btn-row left"><button className="btn secondary sm" onClick={() => setS({ ...s, weights: { ...DEFAULT_WEIGHTS } })}>Restore default weights</button></div>
       </Panel>
       <div className="btn-row"><button className="btn ok" onClick={save}>Save targets & weights</button></div>
-    </>
-  );
-}
-
-/** Endorsement before approval (2026-12-01): which record types need the Head of Department and/or the Dean first, and who they are. */
-export function ApprovalStepsPage() {
-  const { s, setS, save, error } = useSettingsDraft();
-  const [people, setPeople] = useState<{ id: string; name: string; role: string; status: string; designation?: string }[]>([]);
-  useEffect(() => { adminApi<{ id: string; name: string; role: string; status: string; designation?: string }[]>('GET', '/office/users').then((u) => setPeople(u.filter((x) => x.role === 'management' && x.status === 'active'))).catch(() => {}); }, []);
-  const ap = s.approvals ?? {};
-  const steps = ap.steps ?? {};
-  const setStep = (k: EntityKind, step: EndorseStep, on: boolean) => {
-    const now = new Set(steps[k] ?? []); if (on) now.add(step); else now.delete(step);
-    setS({ ...s, approvals: { ...ap, steps: { ...steps, [k]: (['hod', 'dean'] as const).filter((x) => now.has(x)) } } });
-  };
-  const pick = (which: 'hods' | 'deans', unit: string, id: string) => setS({ ...s, approvals: { ...ap, [which]: { ...(ap[which] ?? {}), [unit]: id } } });
-  const chooser = (which: 'hods' | 'deans', unit: string) => (
-    <select value={ap[which]?.[unit] ?? ''} onChange={(e) => pick(which, unit, e.target.value)} aria-label={`${which === 'hods' ? 'Head of' : 'Dean of'} ${unit}`}>
-      <option value="">Nobody (step skipped)</option>
-      {people.map((p) => <option key={p.id} value={p.id}>{p.name}{p.designation ? ` · ${p.designation}` : ''}</option>)}
-    </select>
-  );
-  return (
-    <>
-      <PageTitle sub="Entries can be endorsed by the Head of Department, then the Dean, before the Office of Research approves them.">Approval Steps</PageTitle>
-      <Panel title="Which entries need endorsement" size="wide">
-        {error && <Alert kind="error">{error}</Alert>}
-        <p className="note" style={{ marginTop: 0 }}>For each kind of entry, choose who endorses it after the faculty member submits it. The Office of Research always gives the final approval. A step is skipped for a department or school with nobody named below.</p>
-        <div className="tbl-wrap"><table className="tbl">
-          <thead><tr><th>Entry</th><th>{ENDORSE_NAME.hod}</th><th>{ENDORSE_NAME.dean}</th></tr></thead>
-          <tbody>{RECORD_KINDS.filter((k) => kindOn(s, k)).map((k) => (
-            <tr key={k}><td>{ENTITY_LABEL[k]}</td>
-              {(['hod', 'dean'] as const).map((st) => <td key={st}><input type="checkbox" aria-label={`${ENTITY_LABEL[k]}: ${ENDORSE_NAME[st]}`} checked={(steps[k] ?? []).includes(st)} disabled={st === 'dean' && !s.schools?.length} onChange={(e) => setStep(k, st, e.target.checked)} /></td>)}</tr>
-          ))}</tbody>
-        </table></div>
-        {!s.schools?.length && <p className="note">Dean endorsement needs schools: add them under Institution &amp; Departments.</p>}
-      </Panel>
-      <Panel title="Heads of Department" size="wide">
-        <p className="note" style={{ marginTop: 0 }}>Choose a Top-Level Management account for each department. Add one under User Management if needed.</p>
-        <div className="grid">{s.departments.map((d) => <Field key={d} label={d}>{chooser('hods', d)}</Field>)}</div>
-      </Panel>
-      {!!s.schools?.length && (
-        <Panel title="Deans" size="wide">
-          <div className="grid">{s.schools.map((sc) => <Field key={sc.name} label={sc.name}>{chooser('deans', sc.name)}</Field>)}</div>
-        </Panel>
-      )}
-      <div className="btn-row"><button className="btn ok" onClick={save}>Save approval steps</button></div>
     </>
   );
 }

@@ -20,8 +20,7 @@ import { BiodataEdit, BiodataView } from './pages/shared/Biodata';
 import { Account, Login, SetPassword } from './pages/shared/Misc';
 import { IntroLanding } from './pages/shared/Landing';
 import { AdminApprovals, AdminAudit, AdminUsers } from './pages/admin/Admin';
-import { ApprovalStepsPage, CustomFieldSettings, InstitutionSettings, NoticeSettings, OptionListSettings, ReportSettingsPage, TargetSettings } from './pages/office/Settings';
-import { EndorsementsPage } from './pages/mgmt/Endorsements';
+import { CustomFieldSettings, InstitutionSettings, NoticeSettings, OptionListSettings, ReportSettingsPage, TargetSettings } from './pages/office/Settings';
 import { AccreditationReport } from './pages/shared/Accreditation';
 import { IntegrationSettings } from './pages/office/Integrations';
 import { SingleSignOnSettings } from './pages/office/SingleSignOn';
@@ -181,8 +180,6 @@ export default function App() {
             <Route path="settings/reports" element={<Only role="office"><ReportSettingsPage /></Only>} />
             <Route path="settings/integrations" element={<Only role="office"><IntegrationSettings /></Only>} />
             <Route path="settings/sso" element={<Only role="office"><SingleSignOnSettings /></Only>} />
-            <Route path="settings/approvals" element={<Only role="office"><ApprovalStepsPage /></Only>} />
-            <Route path="endorsements" element={<Only role="management"><EndorsementsPage /></Only>} />
             <Route path="settings/fields" element={<Only role="office"><CustomFieldSettings /></Only>} />
             <Route path="settings/lists" element={<Only role="office"><OptionListSettings /></Only>} />
             <Route path="settings/notices" element={<Only role="office"><NoticeSettings /></Only>} />

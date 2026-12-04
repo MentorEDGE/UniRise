@@ -32,7 +32,6 @@ import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 @RestController
 @RequestMapping("/api/uploads")
 public class UploadController {
-	@org.springframework.beans.factory.annotation.Autowired private Records records;
 	public record NewUpload(String name, String type, Long size) {}
 
 	/** Allowed file kinds by extension, with the content type they are stored and served with. */
@@ -87,11 +86,6 @@ public class UploadController {
 		Actor a = access.actor(req);
 		if (!Records.FILE_KEY.matcher(key).matches() || !key.startsWith(TenantContext.require() + "/")) return AuthController.error(HttpStatus.NOT_FOUND, "File not found.");
 		var found = attachedTo(slice.build(a), key);
-		if (found == null && a.isManagement()) { // an endorser opens the files of entries waiting for them (2026-12-01)
-			Map<String, Object> waiting = new java.util.LinkedHashMap<>();
-			for (var r : records.endorsementQueue(a)) ((java.util.List<Object>) waiting.computeIfAbsent((String) r.get("kind"), k -> new java.util.ArrayList<>())).add(r);
-			found = attachedTo(waiting, key);
-		}
 		if (found == null) return AuthController.error(HttpStatus.NOT_FOUND, "File not found.");
 		String name = Json.str(found.get("name"), 150);
 		if (props.uploads().malwareScan()) { // A9: GuardDuty tags each object with its scan result

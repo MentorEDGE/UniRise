@@ -449,36 +449,8 @@ export interface Settings {
   limits?: Partial<Limits>;
   /** Which reports the institution uses (2026-12-01): reports switched off, and the accreditation reports switched on. */
   reports?: ReportSettings;
-  /** Endorsement before the Office's approval (2026-12-01): steps per record type, and who endorses (management account ids). */
-  approvals?: ApprovalSettings;
 }
 
-export type EndorseStep = 'hod' | 'dean';
-export interface ApprovalSettings { steps?: Partial<Record<EntityKind, EndorseStep[]>>; hods?: Record<string, string>; deans?: Record<string, string> }
-export const ENDORSE_NAME: Record<EndorseStep, string> = { hod: 'Head of Department', dean: 'Dean' };
-/**
- * The endorsement a submitted entry still waits for, worked out as the server does (Records.pendingEndorsement): HoD, then
- * Dean, skipping a step with nobody named, counting endorsements since the latest (re)submission. The server also checks
- * that the endorser's account is active.
- */
-export function pendingEndorsement(s: Settings, kind: EntityKind, department: string, history: { action: string }[]): { step: EndorseStep; userId: string } | null {
-  const ap = s.approvals;
-  const steps = ap?.steps?.[kind] ?? [];
-  if (!steps.length) return null;
-  let from = 0;
-  history.forEach((h, i) => { if (h.action === 'Submitted' || h.action === 'Resubmitted') from = i; });
-  const done = new Set(history.slice(from).map((h) => h.action));
-  const school = s.schools?.find((x) => x.departments.includes(department))?.name ?? '';
-  for (const step of ['hod', 'dean'] as const) {
-    if (!steps.includes(step)) continue;
-    const id = step === 'hod' ? ap?.hods?.[department] : ap?.deans?.[school];
-    if (!id || done.has(`Endorsed by ${ENDORSE_NAME[step]}`)) continue;
-    return { step, userId: id };
-  }
-  return null;
-}
-/** Whether this account endorses for anyone (to show it the Endorsements page). */
-export const isEndorser = (s: Settings, userId: string | undefined) => !!userId && [...Object.values(s.approvals?.hods ?? {}), ...Object.values(s.approvals?.deans ?? {})].includes(userId);
 
 export interface ReportSettings {
   /** Ids of reports switched off (lib/reports.ts). */

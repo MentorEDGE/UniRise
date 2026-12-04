@@ -160,37 +160,10 @@ public class InstitutionController {
 		if (s.get("customFields") instanceof Map<?, ?> cf) next.put("customFields", customFields(cf));   // G29
 		if (s.get("lists") instanceof Map<?, ?> l) next.put("lists", lists(l));            // G30
 		if (s.get("limits") instanceof Map<?, ?> l) next.put("limits", limits(l));         // G31: the Office's submission rules (2026-12-01)
-		if (s.get("reports") instanceof Map<?, ?> r) next.put("reports", reports(r));
-		if (s.get("approvals") instanceof Map<?, ?> ap) next.put("approvals", approvals(ap, departments, schools)); // G34: endorsement steps (2026-12-01)     // G32: reports switched off, NAAC and NIRF switched on (2026-12-01)
+		if (s.get("reports") instanceof Map<?, ?> r) next.put("reports", reports(r));     // G32: reports switched off, NAAC and NIRF switched on (2026-12-01)
 		settings.put(next);
 		log.record(a, "Institution settings saved", name, null);
 		return Json.of("ok", true, "result", null);
-	}
-
-	/** Endorsement steps per record type (hod, dean, in that order) and who endorses: active management accounts only. */
-	Map<String, Object> approvals(Map<?, ?> ap, List<String> departments, List<Map<String, Object>> schools) {
-		Map<String, Object> steps = new LinkedHashMap<>();
-		for (String k : Records.KINDS) {
-			List<Object> want = Json.arr(Json.obj(ap.get("steps")).get(k));
-			List<String> keep = Records.STEPS.stream().filter(want::contains).toList();
-			if (!keep.isEmpty()) steps.put(k, keep);
-		}
-		List<String> schoolNames = schools.stream().map(x -> Json.str(x.get("name"))).toList();
-		Map<String, Object> out = new LinkedHashMap<>();
-		out.put("steps", steps);
-		for (String which : List.of("hods", "deans")) {
-			Map<String, Object> named = new LinkedHashMap<>();
-			for (var e : Json.obj(ap.get(which)).entrySet()) {
-				String unit = e.getKey(), id = Json.str(e.getValue(), 20).trim();
-				if (id.isEmpty()) continue;
-				if (!(which.equals("hods") ? departments : schoolNames).contains(unit)) throw invalid("Unknown " + (which.equals("hods") ? "department" : "school") + " “" + unit + "”.");
-				if (!id.matches("\\d{1,18}") || db.sql("SELECT count(*) FROM app_user WHERE id = :u AND role = 'management' AND status = 'active'").param("u", Long.parseLong(id)).query(Long.class).single() == 0)
-					throw invalid("The " + (which.equals("hods") ? "Head of " : "Dean of ") + unit + " must be an active Top-Level Management account.");
-				named.put(unit, id);
-			}
-			out.put(which, named);
-		}
-		return out;
 	}
 
 	/** Report ids switched off (the website's report list) and the accreditation reports switched on. */

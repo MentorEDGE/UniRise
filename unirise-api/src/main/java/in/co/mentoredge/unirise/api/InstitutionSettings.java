@@ -50,7 +50,6 @@ public class InstitutionSettings {
 		s.put("customFields", stored.getOrDefault("customFields", new LinkedHashMap<>()));
 		s.put("lists", stored.getOrDefault("lists", new LinkedHashMap<>()));
 		s.put("limits", merge(Json.of("seedMoneyMax", 500000L, "pdfRequired", true), Json.obj(stored.get("limits"))));
-		s.put("approvals", merge(Json.of("steps", new LinkedHashMap<>(), "hods", new LinkedHashMap<>(), "deans", new LinkedHashMap<>()), Json.obj(stored.get("approvals"))));
 		s.put("reports", merge(Json.of("hidden", List.of(), "naac", false, "nirf", false), Json.obj(stored.get("reports"))));
 		return s;
 	}

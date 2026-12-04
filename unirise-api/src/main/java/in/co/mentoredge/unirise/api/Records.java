@@ -240,7 +240,6 @@ public class Records {
 			notifier.office((again ? "Resubmitted: " : "New submission: ") + Notifier.LABEL.get(kind).toLowerCase() + " " + newId,
 				a.name() + " " + (again ? "resubmitted " : "submitted ") + Notifier.nameOf(data) + (note.isEmpty() ? "" : ". Reply: " + note), "/approvals?view=awaiting&kind=" + kind);
 			decisionMail.submitted(kind, newId, Notifier.nameOf(data), a.name(), again, note);
-			announceNext(kind, newId, true); // the first endorser, when the institution uses endorsement for this kind
 			webhooks.fire("record.submitted", Json.of("kind", kind, "recordId", newId, "title", titleOf(data), "facultyId", me, "status", "Submitted", "resubmitted", again));
 		}
 		return newId;
@@ -303,91 +302,6 @@ public class Records {
 	}
 
 
-	// ---------- endorsement before the Office's approval (2026-12-01) ----------
-	// The Office chooses per record type whether the Head of Department and then the Dean endorse a submission first
-	// (settings.approvals: steps per kind, hods by department, deans by school; each a management account). A step with
-	// nobody named is skipped. Endorsements count from the latest (re)submission, so a returned entry goes round again.
-
-	static final List<String> STEPS = List.of("hod", "dean");
-	static final Map<String, String> STEP_NAME = Map.of("hod", "Head of Department", "dean", "Dean");
-
-	public record Pending(String step, long approverId, String approverName) {}
-
-	/** The endorsement this submitted record still waits for, if any. */
-	public Optional<Pending> pendingEndorsement(String kind, Map<String, Object> r) {
-		Map<String, Object> s = settings.get(), ap = Json.obj(s.get("approvals"));
-		List<Object> steps = Json.arr(Json.obj(ap.get("steps")).get(kind));
-		if (steps.isEmpty()) return Optional.empty();
-		String dept = db.sql("SELECT department FROM researcher WHERE employee_id = :c").param("c", r.get("facultyId")).query(String.class).optional().orElse("");
-		String school = "";
-		for (Object sc : Json.arr(s.get("schools"))) if (Json.arr(Json.obj(sc).get("departments")).contains(dept)) school = Json.str(Json.obj(sc).get("name"));
-		List<Object> history = Json.arr(r.get("history"));
-		int from = 0;
-		for (int i = 0; i < history.size(); i++) if (List.of("Submitted", "Resubmitted").contains(Json.obj(history.get(i)).get("action"))) from = i;
-		java.util.Set<Object> done = new java.util.HashSet<>();
-		for (int i = from; i < history.size(); i++) done.add(Json.obj(history.get(i)).get("action"));
-		for (String step : STEPS) {
-			if (!steps.contains(step)) continue;
-			Object id = Json.obj(ap.get(step.equals("hod") ? "hods" : "deans")).get(step.equals("hod") ? dept : school);
-			long uid;
-			try { uid = Long.parseLong(String.valueOf(id)); } catch (NumberFormatException e) { continue; }
-			var name = db.sql("SELECT name FROM app_user WHERE id = :u AND role = 'management' AND status = 'active'").param("u", uid).query(String.class).optional();
-			if (name.isEmpty() || done.contains("Endorsed by " + STEP_NAME.get(step))) continue;
-			return Optional.of(new Pending(step, uid, name.get()));
-		}
-		return Optional.empty();
-	}
-
-	/** Tells the next endorser, or the Office when every endorsement is in. */
-	private void announceNext(String kind, String id, boolean justSubmitted) {
-		Map<String, Object> r = one(kind, id).orElseThrow();
-		String label = Notifier.LABEL.get(kind), faculty = db.sql("SELECT name FROM researcher WHERE employee_id = :c").param("c", r.get("facultyId")).query(String.class).optional().orElse("");
-		var next = pendingEndorsement(kind, r);
-		if (next.isPresent()) {
-			notifier.user(next.get().approverId(), "Endorsement needed: " + label.toLowerCase() + " " + id, faculty + " · " + Notifier.nameOf(r), "/endorsements");
-			decisionMail.endorsementNeeded(next.get().approverId(), kind, id, Notifier.nameOf(r), faculty, STEP_NAME.get(next.get().step()));
-		} else if (!justSubmitted) {
-			notifier.office("Endorsed: " + label.toLowerCase() + " " + id, faculty + " · " + Notifier.nameOf(r) + " is ready for your approval.", "/approvals?view=awaiting&kind=" + kind);
-		}
-	}
-
-	/** Entries waiting for this person's endorsement, with the faculty member's name and department. */
-	public List<Map<String, Object>> endorsementQueue(Actor a) {
-		List<Map<String, Object>> out = new ArrayList<>();
-		if (a.userId() == null || !a.isManagement()) return out;
-		for (String kind : KINDS) for (var r : load(" WHERE kind = :k AND status IN ('Submitted', 'UnderReview')", Map.of("k", kind))) {
-			var p = pendingEndorsement(kind, r);
-			if (p.isEmpty() || p.get().approverId() != a.userId()) continue;
-			r.put("kind", kind);
-			r.put("step", STEP_NAME.get(p.get().step()));
-			db.sql("SELECT name, department FROM researcher WHERE employee_id = :c").param("c", r.get("facultyId")).query((x, n) -> { r.put("facultyName", x.getString(1)); r.put("department", x.getString(2)); return null; }).optional();
-			out.add(r);
-		}
-		return out;
-	}
-
-	/** A Head of Department or Dean endorses an entry (it moves on), or returns it to the faculty member for changes. */
-	public void endorse(Actor a, String kind, String id, String decision, String remark) {
-		requireKind(kind);
-		if (!a.isManagement() || a.userId() == null) throw forbid("Only a Head of Department or Dean can endorse.");
-		Map<String, Object> r = one(kind, id).orElseThrow(() -> notFound("Entry"));
-		if (!List.of("Submitted", "UnderReview").contains(r.get("status"))) throw invalid("This entry is no longer waiting for endorsement.");
-		var p = pendingEndorsement(kind, r).filter(x -> x.approverId() == a.userId()).orElseThrow(() -> forbid("This entry is not waiting for your endorsement."));
-		String note = Json.str(remark, 1000).trim(), who = STEP_NAME.get(p.step()), at = now(), owner = (String) r.get("facultyId");
-		if ("Endorse".equals(decision)) {
-			event(id, at, a.name(), "Endorsed by " + who, note.isEmpty() ? null : note);
-			announceNext(kind, id, false);
-			return;
-		}
-		if (!"Return".equals(decision)) throw invalid("Unknown decision.");
-		if (note.isEmpty()) throw invalid("Write what needs correcting.");
-		db.sql("UPDATE record SET status = 'Rework', updated_at = CAST(:at AS timestamptz) WHERE id = :id").param("at", at).param("id", id).update();
-		event(id, at, a.name(), "Returned by " + who, note);
-		notifier.faculty(owner, "Changes requested: " + Notifier.LABEL.get(kind).toLowerCase() + " " + id, Notifier.nameOf(r) + " · " + note, "/submissions");
-		decisionMail.decided(owner, kind, id, Notifier.nameOf(r), "Rework", note);
-		webhooks.fire("record.changes_requested", Json.of("kind", kind, "recordId", id, "title", titleOf(r), "facultyId", owner, "status", "Rework", "remark", note, "by", who));
-	}
-
 	/** Approve, request changes to, or reject an entry that is submitted or under review. */
 	public void review(Actor a, String kind, String id, String decision, String remark, Object sanctionedAmount) {
 		requireOffice(a);
@@ -398,7 +312,6 @@ public class Records {
 		if (!status.equals("Submitted") && !status.equals("UnderReview")) throw invalid("Only submitted entries can be reviewed.");
 		String note = Json.str(remark, 1000).trim();
 		if (!decision.equals("Approved") && note.isEmpty()) throw invalid("Give a remark so the faculty member knows what to change.");
-		if (decision.equals("Approved")) pendingEndorsement(kind, r).ifPresent(p -> { throw invalid("This entry is waiting for endorsement by the " + STEP_NAME.get(p.step()) + " (" + p.approverName() + "). You can approve it after that, or request changes now."); });
 		String at = now();
 		if (status.equals("Submitted")) event(id, at, a.name(), "Review started", null); // every decision passes through review
 		if (kind.equals("seedMoney") && decision.equals("Approved") && sanctionedAmount != null && Json.dbl(sanctionedAmount) < 0) throw invalid("Sanctioned amount cannot be negative.");
