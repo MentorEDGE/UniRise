@@ -221,6 +221,10 @@ export const fmtDate = (iso: string) => {
 export const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 /** "1 patent", "2 patents": a count with its noun in the right number. */
 export const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`;
+/** Joins the parts that are filled in, so a blank one (a faculty member with no designation) leaves no stray comma or dash. */
+export const joinPresent = (parts: (string | null | undefined)[], sep = ', ') => parts.filter((p) => p?.trim()).join(sep);
+/** What a filter shows for faculty whose designation is not recorded. */
+export const NO_DESIGNATION = 'Designation not recorded';
 
 // ---------- trends ----------
 

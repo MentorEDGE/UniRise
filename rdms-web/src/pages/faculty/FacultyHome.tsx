@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Attainment, PageTitle, Panel, StatusBadge } from '../../components/ui';
-import { academicYearOf, academicYearRange, biodataCompleteness, facultyStats, fmtDate, plural } from '../../lib/analytics';
+import { academicYearOf, academicYearRange, biodataCompleteness, facultyStats, fmtDate, joinPresent, plural } from '../../lib/analytics';
 import { ENTITIES } from '../../lib/entities';
 import { creditedFaculty, useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
@@ -31,7 +31,7 @@ export function FacultyHome() {
       <PageTitle sub="Your approved activity this academic year, what needs your attention, and notices from the Office of Research.">My Workspace</PageTitle>
       <Panel size="wide">
         <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
-          <div><b>Welcome, {me.title} {me.name}</b><div className="muted">{me.designation}, {me.department} · {me.id}</div></div>
+          <div><b>Welcome, {me.title} {me.name}</b><div className="muted">{joinPresent([me.designation, me.department])} · {me.id}</div></div>
           <div className="row-actions">
             {on('publications') && <Link className="btn sm" to="/publications/entry">+ Publication</Link>}
             {on('grants') && <Link className="btn sm" to="/grants/entry">+ Grant</Link>}

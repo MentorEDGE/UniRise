@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, DataTable, Field, Input, Modal, NumberInput, PageTitle, Panel, Select, StatusBadge, Tabs, TextArea, useToast } from '../../components/ui';
 import type { Column } from '../../components/ui';
-import { fmtDate } from '../../lib/analytics';
+import { fmtDate, joinPresent } from '../../lib/analytics';
 import { ENTITIES, listColumns } from '../../lib/entities';
 import { adminApi, mailSender, reloadData, useStore } from '../../lib/store';
 import type { AnyRecord, Biodata, DB, EntityKind, Faculty, Grant, HistoryItem, ProfileChange, SeedMoney, Status } from '../../lib/types';
@@ -178,7 +178,7 @@ function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: strin
       <ProgressTracker status={live.status} history={live.history} />
       <dl className="kv">
         <dt>Institution</dt><dd>{inst.name}</dd>
-        <dt>Entered by</dt><dd>{owner ? `${owner.title} ${owner.name} (${owner.id}), ${owner.designation}, ${owner.department}` : r.facultyId}</dd>
+        <dt>Entered by</dt><dd>{owner ? `${owner.title} ${owner.name} (${owner.id}), ${joinPresent([owner.designation, owner.department])}` : r.facultyId}</dd>
         {cfg.details(r).map(([key, v]) => <div key={key} style={{ display: 'contents' }}><dt>{key}</dt><dd>{v}</dd></div>)}
         {customFieldsOf(db.settings, kind).map((f) => <div key={`c-${f.id}`} style={{ display: 'contents' }}><dt>{f.label}</dt><dd>{customText(f, r.custom?.[f.id]) || <span className="muted">—</span>}</dd></div>)}
       </dl>
@@ -239,7 +239,7 @@ function ReviewProfile({ inst, change: c, faculty: f, current, onClose, onDone }
   return (
     <Modal title={<>Profile update {c.id} <span style={{ marginLeft: 8 }}><StatusBadge status={live.status} history={live.history} /></span></>} onClose={onClose}>
       <ProgressTracker status={live.status} history={live.history} />
-      <p style={{ marginTop: 0 }}><b>{f ? `${f.title} ${f.name}` : c.facultyId}</b> · {f?.designation}, {f?.department} · {inst.name}</p>
+      <p style={{ marginTop: 0 }}><b>{f ? `${f.title} ${f.name}` : c.facultyId}</b> · {joinPresent([f?.designation, f?.department])} · {inst.name}</p>
       <p className="muted">Changed: {c.changed.join(', ')}</p>
       <div className="tbl-wrap">
         <table className="tbl diff">

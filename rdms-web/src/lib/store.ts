@@ -82,6 +82,9 @@ async function api<T = unknown>(method: string, path: string, body?: unknown): P
   if (!res.ok) {
     // A session that expired or was ended by the Office of Research sends the user back to sign in.
     if (res.status === 401 && snapshot.user) set({ user: null, institution: null, db: EMPTY });
+    // Refused although this tab's menus allow it: someone may have signed in as another person in another tab of this
+    // browser. Check the sign-in now, so the tab follows it instead of showing "Forbidden" under the old menus.
+    if (res.status === 403 && snapshot.user) void refreshQuietly(0);
     const message = (data as { error?: string } | null)?.error;
     // No JSON error from UniRise: the request never reached it (a hosting error page, or the server is down or restarting).
     throw new ApiError(res.status, message ?? (data === null || res.status >= 502 ? UNREACHABLE : 'Something went wrong. Try again.'), (data as { code?: string } | null)?.code);
@@ -145,6 +148,20 @@ async function refreshQuietly(minGapMs: number) {
   if (!snapshot.user || document.visibilityState !== 'visible' || Date.now() - lastRefresh < minGapMs) return;
   lastRefresh = Date.now();
   try {
+    // Every tab of a browser shares one sign-in cookie. If someone signed in as another person in another tab, this
+    // tab follows that sign-in completely (menus and data together) instead of showing one person's menus with
+    // another person's data.
+    const ses = await fetch(`${API_BASE}/api/session`, { credentials: CREDENTIALS, headers: { 'X-RDMS': '1' } });
+    if (ses.status === 401) { set({ user: null, institution: null, db: EMPTY }); return; }
+    if (!ses.ok) return;
+    const now = (await ses.json()) as SessionBody;
+    const was = snapshot.user;
+    if (was && (now.user.id !== was.id || now.user.role !== was.role || now.user.institutionId !== was.institutionId)) {
+      lastData = '';
+      await enter(now);
+      window.location.hash = '#/';
+      return;
+    }
     const res = await fetch(`${API_BASE}/api/data`, { credentials: CREDENTIALS, headers: { 'X-RDMS': '1' } });
     if (res.status === 401) { set({ user: null, institution: null, db: EMPTY }); return; }
     if (!res.ok) return;

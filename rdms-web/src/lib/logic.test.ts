@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { academicYearOf, academicYearRange, facultyStats, forAnalysis, scoreRecord, uniqueCounts } from './analytics';
+import { academicYearOf, academicYearRange, facultyStats, forAnalysis, joinPresent, scoreRecord, uniqueCounts } from './analytics';
 import { toCsv } from './csv';
 import * as rules from './domain';
 import type { Actor } from './domain';
@@ -480,5 +480,14 @@ describe('accreditation reports (NAAC, NIRF)', () => {
   it('the Office switches reports off and accreditation reports on; only valid report ids are kept', () => {
     rules.saveSettings(db, office, { ...db.settings, reports: { hidden: ['pub-oa', 'pub-oa', 'Bad Id!', 'grt-all'], naac: true, nirf: false } });
     expect(db.settings.reports).toEqual({ hidden: ['pub-oa', 'grt-all'], naac: true, nirf: false });
+  });
+});
+
+describe('a faculty member with no designation', () => {
+  it('shows no stray comma or dash next to the department', () => {
+    expect(joinPresent(['', 'Biotechnology'])).toBe('Biotechnology');
+    expect(joinPresent([undefined, 'Biotechnology'])).toBe('Biotechnology');
+    expect(joinPresent(['Professor', 'Biotechnology'])).toBe('Professor, Biotechnology');
+    expect(joinPresent(['F0012', ' '], ' · ')).toBe('F0012');
   });
 });

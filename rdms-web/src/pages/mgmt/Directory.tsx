@@ -8,7 +8,7 @@ import { useStore } from '../../lib/store';
 import type { AnyRecord, Biodata, EntityKind, Faculty } from '../../lib/types';
 import { SDGS } from '../../lib/types';
 import { hasSchools, schoolOf } from '../../lib/org';
-import { forAnalysis } from '../../lib/analytics';
+import { NO_DESIGNATION, forAnalysis } from '../../lib/analytics';
 
 const PAGE = 24;
 const SORTS = [
@@ -90,7 +90,7 @@ export function FacultySearch() {
   const base = entries.filter((e) => (inactive || e.f.active) && terms.every((t) => e.text.includes(t)));
   const bySdg = (e: Entry) => !sdgs.length || sdgs.some((n) => e.b?.sdgs.includes(n));
   const byDept = (e: Entry) => (!depts.length || depts.includes(e.f.department)) && (!schoolsSel.length || schoolsSel.includes(schoolOf(db.settings, e.f.department)));
-  const byDesig = (e: Entry) => !desigs.length || desigs.includes(e.f.designation);
+  const byDesig = (e: Entry) => !desigs.length || desigs.includes(e.f.designation ?? '');
   const availCount = (a: string) => base.filter((e) => bySdg(e) && byDept(e) && byDesig(e) && AVAIL[a].test(e)).length;
   const byAvail = (e: Entry) => avail.every((a) => AVAIL[a].test(e));
   const results = base.filter((e) => bySdg(e) && byDept(e) && byDesig(e) && byAvail(e));
@@ -98,8 +98,9 @@ export function FacultySearch() {
   const sdgCount = (n: number) => base.filter((e) => byDept(e) && byDesig(e) && byAvail(e) && e.b?.sdgs.includes(n)).length;
   const deptCount = (d: string) => base.filter((e) => bySdg(e) && byDesig(e) && byAvail(e) && e.f.department === d).length;
   const schoolCount = (sc: string) => base.filter((e) => bySdg(e) && byDesig(e) && byAvail(e) && schoolOf(db.settings, e.f.department) === sc).length;
-  const designations = [...new Set(db.faculty.map((f) => f.designation))].sort();
-  const desigCount = (d: string) => base.filter((e) => bySdg(e) && byDept(e) && byAvail(e) && e.f.designation === d).length;
+  // A blank designation is listed last, under a readable label, instead of as an empty checkbox.
+  const designations = [...new Set(db.faculty.map((f) => f.designation ?? ''))].sort((a, b) => (!a ? 1 : !b ? -1 : a.localeCompare(b)));
+  const desigCount = (d: string) => base.filter((e) => bySdg(e) && byDept(e) && byAvail(e) && (e.f.designation ?? '') === d).length;
 
   const sorted = [...results].sort((a, b) => {
     const pa = nameParts(a.f.name); const pb = nameParts(b.f.name);
@@ -182,7 +183,7 @@ export function FacultySearch() {
 
           <FacetGroup title="Designation" selected={desigs.length} defaultOpen>
             {designations.map((d) => (
-              <FacetOption key={d} checked={desigs.includes(d)} onChange={() => toggle('desig', d)} count={desigCount(d)}>{d}</FacetOption>
+              <FacetOption key={d} checked={desigs.includes(d)} onChange={() => toggle('desig', d)} count={desigCount(d)}>{d || NO_DESIGNATION}</FacetOption>
             ))}
           </FacetGroup>
 
@@ -252,7 +253,7 @@ function PersonCard({ e, tab }: { e: Entry; tab: string }) {
         <Link className="person-name" to={href}>{e.f.title} {e.f.name}</Link>
         {!e.f.active && <span className="badge Draft" style={{ alignSelf: 'flex-start' }} title={e.f.exitDate ? `Last working day ${e.f.exitDate.split('-').reverse().join('/')}` : undefined}>Former · {e.f.exitReason || 'left'}</span>}
         <a className="person-email" href={`mailto:${e.f.email}`}>{e.f.email}</a>
-        <div className="person-role"><span className="person-dept">{e.f.department}</span> – {e.f.designation}</div>
+        <div className="person-role"><span className="person-dept">{e.f.department}</span>{e.f.designation?.trim() ? ` – ${e.f.designation}` : ''}</div>
         {expertise.length > 0 && <div className="person-expertise">{expertise.join(' · ')}</div>}
         {(e.b?.availableToSupervise || e.b?.availableForMedia) && (
           <div className="person-avail">{e.b?.availableToSupervise && <span className="avail sup">Supervises</span>}{e.b?.availableForMedia && <span className="avail media">Media</span>}</div>

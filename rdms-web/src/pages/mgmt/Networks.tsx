@@ -1,4 +1,4 @@
-import { plural } from '../../lib/analytics';
+import { joinPresent, plural } from '../../lib/analytics';
 import { lazyPart } from '../../lib/lazyPart';
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -128,7 +128,7 @@ export function InstitutionNetworks() {
                 const mine = edges.filter((e) => e.a === sel.node || e.b === sel.node).map((e) => ({ other: e.a === sel.node ? e.b : e.a, outputs: e.outputs })).sort((x, y) => y.outputs.length - x.outputs.length || name(x.other).localeCompare(name(y.other)));
                 return <>
                   <h4>{name(sel.node)}</h4>
-                  <p>{byId.get(sel.node)?.designation}, {byId.get(sel.node)?.department} · {mine.length} collaborator{mine.length === 1 ? '' : 's'} · <Link to={`/faculty/${sel.node}`}>Open research profile ›</Link></p>
+                  <p>{joinPresent([byId.get(sel.node)?.designation, byId.get(sel.node)?.department])} · {mine.length} collaborator{mine.length === 1 ? '' : 's'} · <Link to={`/faculty/${sel.node}`}>Open research profile ›</Link></p>
                   {mine.length > 0 && <div className="net-collabs">{mine.map((c) => (
                     <section key={c.other}>
                       <h5><button type="button" className="link-btn" onClick={() => setSel({ node: c.other })}>{name(c.other)}</button> <span className="muted">· {byId.get(c.other)?.department} · {c.outputs.length} shared output{c.outputs.length > 1 ? 's' : ''}</span></h5>

@@ -7,6 +7,7 @@ import {
   dateOf, facultyStats, fmtDate, lakh, pct, plural, trend, uniqueCounts,
 } from '../../lib/analytics';
 import type { FacultyStats, TrendRow } from '../../lib/analytics';
+import { joinPresent } from '../../lib/analytics';
 import { useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { ENTITY_LABEL, SDGS, listOf } from '../../lib/types';
@@ -173,8 +174,8 @@ export function facultyColumns(targets: { publicationsPerFaculty: number; fdpHou
   return [
     { key: 'rank', label: '#', value: (r) => r.score, render: () => null, className: 'rank-cell' },
     // Name on one line, with employee code and designation underneath: the table fits without wrapping names.
-    { key: 'name', label: 'Faculty', value: (r) => `${r.faculty.title} ${r.faculty.name} (${r.faculty.id}, ${r.faculty.designation})`, className: 'person-cell',
-      render: (r) => <><Link to={`/faculty/${r.faculty.id}`}>{r.faculty.title} {r.faculty.name}</Link><small>{r.faculty.id} · {r.faculty.designation}</small></> },
+    { key: 'name', label: 'Faculty', value: (r) => `${r.faculty.title} ${r.faculty.name} (${joinPresent([r.faculty.id, r.faculty.designation])})`, className: 'person-cell',
+      render: (r) => <><Link to={`/faculty/${r.faculty.id}`}>{r.faculty.title} {r.faculty.name}</Link><small>{joinPresent([r.faculty.id, r.faculty.designation], ' · ')}</small></> },
     { key: 'dept', label: 'Dept.', value: (r) => r.faculty.department, render: (r) => <span title={r.faculty.department}>{r.faculty.department.length <= 14 ? r.faculty.department : short[r.faculty.department] ?? r.faculty.department}</span>, className: 'nowrap' },
     { key: 'pubs', label: 'Pubs', value: (r) => r.publications, num: true, render: (r) => <span className={r.publications >= targets.publicationsPerFaculty ? 'meets' : undefined}>{r.publications}</span> },
     { key: 'q12', label: 'Q1+Q2', value: (r) => r.q1q2, num: true },

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarCard } from '../../components/charts';
 import { Alert, Attainment, DataTable, PageTitle, Panel, StatusBadge, Tabs } from '../../components/ui';
-import { dateOf, facultyStats, fmtDate, lakh, trend, plural } from '../../lib/analytics';
+import { dateOf, facultyStats, fmtDate, joinPresent, lakh, trend, plural } from '../../lib/analytics';
 import { listColumns } from '../../lib/entities';
 import { creditedFaculty, useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
@@ -44,7 +44,7 @@ export function Faculty360({ facultyId: given }: { facultyId?: string }) {
         <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
           <div>
             <div style={{ fontSize: 18, fontWeight: 700 }}>{f.title} {f.name} {!f.active && <span className="badge Draft">Former faculty · {f.exitReason || 'left'}</span>}</div>
-            <div>{f.designation}, {f.department}</div>
+            <div>{joinPresent([f.designation, f.department])}</div>
             <div className="muted">{f.id} · {f.email}{f.orcid && <> · ORCID <a href={`https://orcid.org/${f.orcid}`} target="_blank" rel="noreferrer">{f.orcid}</a></>}{f.scopusId && ` · Scopus ${f.scopusId}`} · joined {fmtDate(f.joiningDate)}</div>
           </div>
           <div className="row-actions" style={{ alignItems: 'start' }}>

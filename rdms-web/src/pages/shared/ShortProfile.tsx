@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Panel } from '../../components/ui';
 import { Avatar, resolveHighlights, splitList } from '../../components/research';
-import { fmtDate, isSanctioned } from '../../lib/analytics';
+import { fmtDate, isSanctioned, joinPresent } from '../../lib/analytics';
 import { creditedFaculty } from '../../lib/domain';
 import { useStore } from '../../lib/store';
 import { normalizeBiodata } from '../../lib/domain';
@@ -41,7 +41,7 @@ export function ShortProfile() {
           <Avatar name={f.name} photo={b?.photo} size={108} />
           <div>
             <h1>{f.title} {f.name}</h1>
-            <p className="sp-role">{f.designation}, {f.department}</p>
+            <p className="sp-role">{joinPresent([f.designation, f.department])}</p>
             <p className="sp-inst">{db.settings.institutionName}</p>
             <p className="sp-stats"><b>{pubs.length}</b> scholarly works · <b>{projects.length}</b> funded projects · <b>{ipr.length}</b> intellectual property · <b>{awards.length}</b> honours</p>
           </div>
