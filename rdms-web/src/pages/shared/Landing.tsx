@@ -24,13 +24,13 @@ const CHECK = <><circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" /></>;
 
 // ---- mentoredge.co.in/unirise ----
 const ORBIT = [
-  ['Customized Research Support', 'Tailored support for your faculty and research goals'],
+  ['Customized Research Ecosystem', 'Tailored support for your faculty and research goals'],
   ['Industry Partnerships', 'Connect with industry on real projects and opportunities'],
   ['Analytics & Insights', 'Actionable analytics on research and partnerships'],
   ['Research Management System', 'Manage all your research in one digital place'],
 ];
 const ECOSYSTEM = [
-  ['Customized Research Support', 'Tailored capacity building programs designed to enhance faculty output and institutional research prestige'],
+  ['Customized Research Ecosystem', 'Tailored capacity building programs designed to enhance faculty output and institutional research prestige'],
   ['Industry Partnerships', 'Strategic bridges connecting existing academic brilliance with real world corporate needs and commercialization'],
   ['Analytics & Insights', 'Data-driven intelligence to track performance, identify trends, and make key informed decisions'],
   ['Research Management System', 'A seamless, end-to-end digital infrastructure to streamline workflows and maximize institutional efficiency'],
