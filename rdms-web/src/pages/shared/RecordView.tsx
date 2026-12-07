@@ -19,6 +19,9 @@ const TITLES: Record<EntityKind, string> = {
   publications: 'Publications', grants: 'Grants & Fellowships', seedMoney: 'Seed Money', fdps: 'Faculty Development Programmes', conferences: 'Conferences', awards: 'Honours & Awards', ipr: 'Intellectual Property',
 };
 
+/** Faculty see the short name in their own heading ("My FDPs"), matching their menu. */
+const MY_TITLES: Partial<Record<EntityKind, string>> = { fdps: 'FDPs' };
+
 export function RecordView({ kind }: { kind: EntityKind }) {
   const { db, user } = useStore();
   const [params] = useSearchParams();
@@ -69,7 +72,7 @@ export function RecordView({ kind }: { kind: EntityKind }) {
 
   return (
     <>
-      <PageTitle sub={isFaculty ? 'Everything you have entered, in every status. Open an entry to see its progress and the Office of Research’s comments.' : user?.role === 'office' ? 'All entries from every faculty member, in every status.' : 'Approved records only, verified by the Office of Research.'}>{isFaculty ? `My ${TITLES[kind]}` : TITLES[kind]}</PageTitle>
+      <PageTitle sub={isFaculty ? 'Everything you have entered, in every status. Open an entry to see its progress and the Office of Research’s comments.' : user?.role === 'office' ? 'All entries from every faculty member, in every status.' : 'Approved records only, verified by the Office of Research.'}>{isFaculty ? `My ${MY_TITLES[kind] ?? TITLES[kind]}` : TITLES[kind]}</PageTitle>
       {isFaculty && pendingMine.length > 0 && (
         <Panel title="Entries Pending Action" boxed size="wide">
           <DataTable rows={pendingMine} columns={listColumns(db, kind, { showOwner: false })} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} pageSize={5} />

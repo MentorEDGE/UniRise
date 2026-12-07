@@ -62,7 +62,7 @@ function roleMenus(role: Role, pending: number): MenuDef[] {
       { label: 'My Publications', icon: 'publications', kind: 'publications', items: [{ label: 'My Publications', to: '/publications' }, { label: 'Add Publication', to: '/publications/entry' }] },
       { label: 'My Grants', icon: 'grants', kind: 'grants', items: [{ label: 'My Grants and Fellowships', to: '/grants' }, { label: 'Add Grant / Fellowship', to: '/grants/entry' }] },
       { label: 'My Seed Money', icon: 'seed', kind: 'seedMoney', items: [{ label: 'My Seed Money Projects', to: '/seed-money' }, { label: 'Apply for Seed Money', to: '/seed-money/entry' }] },
-      { label: 'My FDPs', icon: 'fdp', kind: 'fdps', items: [{ label: 'My Faculty Development Programmes', to: '/fdp' }, { label: 'Add FDP', to: '/fdp/entry' }] },
+      { label: 'My FDPs', icon: 'fdp', kind: 'fdps', items: [{ label: 'My FDPs', to: '/fdp' }, { label: 'Add FDP', to: '/fdp/entry' }] },
       { label: 'My Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'My Conferences', to: '/conferences' }, { label: 'Add Conference', to: '/conferences/entry' }] },
       { label: 'My Awards', icon: 'awards', kind: 'awards', items: [{ label: 'My Honours & Awards', to: '/awards' }, { label: 'Add Honour / Award', to: '/awards/entry' }] },
       { label: 'My IP', icon: 'ipr', kind: 'ipr', items: [{ label: 'My Intellectual Property', to: '/ipr' }, { label: 'Add Patent / Copyright / Trademark', to: '/ipr/entry' }] },
