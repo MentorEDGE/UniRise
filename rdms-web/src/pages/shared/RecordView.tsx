@@ -10,13 +10,15 @@ import { STATUS_LABEL, STATUSES } from '../../lib/types';
 import { RecordDetail } from './RecordDetail';
 import { focusMatcher, RecordInsights } from '../../components/insights';
 import type { Focus } from '../../components/insights';
-import type { Conference } from '../../lib/types';
+import type { Conference, Grant } from '../../lib/types';
+import { GRANT_OUTCOMES } from '../../lib/types';
 import { inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
 
 const ConferenceMap = lazyPart(() => import('../../components/ConferenceMap'));
 
 const TITLES: Record<EntityKind, string> = {
   publications: 'Publications', grants: 'Grants & Fellowships', seedMoney: 'Seed Money', fdps: 'Faculty Development Programmes', conferences: 'Conferences', awards: 'Honours & Awards', ipr: 'Intellectual Property',
+  students: 'Student Collaborations', industry: 'Industry Projects',
 };
 
 /** Faculty see the short name in their own heading ("My FDPs"), matching their menu. */
@@ -28,7 +30,7 @@ export function RecordView({ kind }: { kind: EntityKind }) {
   const cfg = ENTITIES[kind];
   const isFaculty = user?.role === 'faculty';
   const [scope, setScope] = useState<'mine' | 'all'>(isFaculty ? 'mine' : 'all');
-  const empty = { type: '', id: '', status: params.get('status') ?? '', title: '', person: params.get('faculty') ?? '', dept: params.get('dept') ?? '', from: params.get('from') ?? '', to: params.get('to') ?? '', level: '' };
+  const empty = { type: '', id: '', status: params.get('status') ?? '', title: '', person: params.get('faculty') ?? '', dept: params.get('dept') ?? '', from: params.get('from') ?? '', to: params.get('to') ?? '', level: '', grantStatus: params.get('grantStatus') ?? '' };
   const [form, setForm] = useState(empty);
   const [applied, setApplied] = useState(empty);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -54,6 +56,7 @@ export function RecordView({ kind }: { kind: EntityKind }) {
         if (!credited.some((f) => f!.id.toLowerCase() === s || f!.name.toLowerCase().includes(s))) return false;
       }
       if (q.dept && !credited.some((f) => inUnit(db.settings, q.dept, f!.department))) return false;
+      if (q.grantStatus && kind === 'grants' && (r as Grant).outcome !== q.grantStatus) return false;
       if (q.level && kind === 'conferences' && ((r as Conference).level === 'International' ? 'International' : 'National') !== q.level) return false;
       const d = dateOf(kind, r);
       if (q.from && d < q.from) return false;
@@ -85,13 +88,14 @@ export function RecordView({ kind }: { kind: EntityKind }) {
           ]} />
         )}
         <form className="grid" onSubmit={(e) => { e.preventDefault(); setApplied(form); }}>
-          <Field label={kind === 'conferences' ? 'Participation' : kind === 'seedMoney' || kind === 'awards' ? 'Category' : kind === 'ipr' ? 'Type' : `${cfg.label} Entry Type`}>
+          <Field label={kind === 'conferences' ? 'Participation' : kind === 'seedMoney' || kind === 'awards' ? 'Category' : kind === 'ipr' ? 'Type' : kind === 'students' ? 'Kind of collaboration' : kind === 'industry' ? 'Project type' : `${cfg.label} Entry Type`}>
             <Select value={form.type} onChange={set('type')} options={cfg.typeOptions} placeholder="ALL" />
           </Field>
-          {(isFaculty || user?.role === 'office') && <Field label={`${cfg.label} Status`}><Select value={form.status} onChange={set('status')} options={STATUSES.map((x) => ({ value: x, label: STATUS_LABEL[x] }))} placeholder="ALL" /></Field>}
+          {(isFaculty || user?.role === 'office') && <Field label="Approval Status"><Select value={form.status} onChange={set('status')} options={STATUSES.map((x) => ({ value: x, label: STATUS_LABEL[x] }))} placeholder="ALL" /></Field>}
           <Field label="Title"><Input value={form.title} onChange={set('title')} /></Field>
           {(!isFaculty || scope === 'all') && <Field label="Author / Faculty" hint="Name or employee code"><Input value={form.person} onChange={set('person')} /></Field>}
           {(!isFaculty || scope === 'all') && <Field label={unitFieldLabel(db.settings)}><Select value={form.dept} onChange={set('dept')} options={unitOptions(db.settings)} placeholder="ALL" /></Field>}
+          {kind === 'grants' && <Field label="Grant Status" hint="Applied, Ongoing or Completed"><Select value={form.grantStatus} onChange={set('grantStatus')} options={[...GRANT_OUTCOMES]} placeholder="ALL" /></Field>}
           {kind === 'conferences' && <Field label="Conference type"><Select value={form.level} onChange={set('level')} options={['National', 'International']} placeholder="ALL" /></Field>}
           {more && <>
             <Field label={`${cfg.label} ID`}><Input value={form.id} onChange={set('id')} /></Field>
@@ -100,7 +104,7 @@ export function RecordView({ kind }: { kind: EntityKind }) {
           </>}
           <div className="span4 btn-row search-actions">
             <button className="btn" type="submit">Search</button>
-            <button className="btn secondary" type="button" onClick={() => { setForm({ ...empty, status: '', person: '', dept: '', from: '', to: '', level: '' }); setApplied({ ...empty, status: '', person: '', dept: '', from: '', to: '', level: '' }); }}>Clear</button>
+            <button className="btn secondary" type="button" onClick={() => { setForm({ ...empty, status: '', person: '', dept: '', from: '', to: '', level: '', grantStatus: '' }); setApplied({ ...empty, status: '', person: '', dept: '', from: '', to: '', level: '', grantStatus: '' }); }}>Clear</button>
             <button className="link-btn more-filters" type="button" aria-expanded={more} onClick={() => setMore(!more)}>{more ? 'Fewer filters' : 'More filters: ID and dates'}</button>
           </div>
         </form>

@@ -1,15 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { academicYearOf, academicYearRange, facultyStats, forAnalysis, joinPresent, scoreRecord, uniqueCounts } from './analytics';
+import { academicYearOf, academicYearRange, facultyStats, forAnalysis, grantProgress, joinPresent, scoreRecord, uniqueCounts } from './analytics';
 import { toCsv } from './csv';
 import * as rules from './domain';
 import type { Actor } from './domain';
 import { REPORTS, runReport } from './reports';
 import { naacTables, nirfTables } from './accreditation';
 import { createSeed, placeholderName } from './seed';
+import { boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, yearsProblem } from './types';
 import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
 const createSeedXyz = () => DEMO_INSTITUTIONS.find((d) => d.inst.slug === 'xyz')!.seed;
-import type { DB, Fdp, Publication } from './types';
+import type { DB, Fdp, Grant, Publication } from './types';
 
 let db: DB;
 const mgmt: Actor = { userId: 'm', name: 'Dean', role: 'management' };
@@ -53,9 +54,9 @@ describe('workflow rules', () => {
 
   it('faculty cannot set grant funding outcomes', () => {
     const id = rules.saveRecord(db, fac('EMP1001'), 'grants', {
-      unit: 'Indian Grant', grantType: 'Research Project', title: 'T', agency: 'DST', appliedDate: '2026-08-01', appliedAmount: 100000,
+      unit: 'Indian Grant', grantType: 'Research Project', title: 'T', agency: 'DST', appliedDate: '2026-08-01', appliedAmount: 100000, durationMonths: 12,
       investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', institution: '', department: '', sharePct: 100 }],
-      outcome: 'Sanctioned', sanctionedAmount: 9e9, receivedAmount: 9e9,
+      outcome: 'Ongoing', sanctionedAmount: 9e9, receivedAmount: 9e9,
     }, false);
     const g = db.grants.find((x) => x.id === id)!;
     expect(g.outcome).toBe('Applied');
@@ -76,21 +77,21 @@ describe('workflow rules', () => {
   });
 
   it('server-side checks: investigator shares, own authorship, duplicate DOI', () => {
-    const base = { unit: 'Indian Grant', grantType: 'Research Project', title: 'T', agency: 'DST', appliedDate: '2026-08-01', appliedAmount: 100000 };
+    const base = { unit: 'Indian Grant', grantType: 'Research Project', title: 'T', agency: 'DST', appliedDate: '2026-08-01', appliedAmount: 100000, durationMonths: 12 };
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', { ...base, investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', sharePct: 60 }] }, false)).toThrow(/100%/);
     const doi = db.publications[0].doi;
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'publications', {
       entryType: 'Journal Article', title: 'X', venue: 'J', year: 2025, doi, authors: [{ kind: 'Faculty', code: 'EMP1001', name: 'A' }],
     }, false)).toThrow(/already entered/);
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'publications', {
-      entryType: 'Journal Article', title: 'X', venue: 'J', year: 2025, authors: [{ kind: 'Faculty', code: 'EMP1002', name: 'B' }],
+      entryType: 'Journal Article', title: 'X', venue: 'J', year: 2025, doi: '10.5555/not-mine', authors: [{ kind: 'Faculty', code: 'EMP1002', name: 'B' }],
     }, false)).toThrow(/listed as one of the authors/);
   });
 
   it('the Office sets the seed money limit and whether a publication needs its full text', () => {
     db.settings.seedMoneyWindowOpen = true;
     const seed = { category: 'Faculty', title: 'S', abstract: 'A', appliedDate: '2026-12-01', requestedAmount: 600000, investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', sharePct: 100 }] };
-    const paper = { entryType: 'Journal Article', title: 'No full text', venue: 'J', year: 2025, authors: [{ kind: 'Faculty', code: 'EMP1001', name: 'A' }] };
+    const paper = { entryType: 'Journal Article', title: 'No full text', venue: 'J', year: 2025, doi: '10.5555/no-full-text', authors: [{ kind: 'Faculty', code: 'EMP1001', name: 'A' }] };
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'seedMoney', seed, true)).toThrow(/between ₹1 and ₹5,00,000/);
     expect(() => rules.saveRecord(db, fac('EMP1001'), 'publications', paper, true)).toThrow(/Upload the full text/);
     expect(() => rules.saveSettings(db, office, { ...db.settings, limits: { seedMoneyMax: 0, pdfRequired: true } })).toThrow(/seed money limit/);
@@ -115,7 +116,10 @@ describe('workflow rules', () => {
     expect(() => rules.proposeProfileChange(db, mgmt, { biodata: db.biodata[0], contact: f }, true)).toThrow(/faculty member/);
     const g = db.grants.find((x) => x.status === 'Approved')!;
     expect(() => rules.updateGrantOutcome(db, mgmt, g.id, { outcome: 'Completed', sanctionDate: '', sanctionedAmount: 0, receivedAmount: 0 })).toThrow(/Office of Research/);
-    rules.updateGrantOutcome(db, office, g.id, { outcome: 'Completed', sanctionDate: '', sanctionedAmount: 0, receivedAmount: 0 });
+    // Ongoing and Completed grants need the sanction date and amount: the progress bar is worked out from them.
+    expect(() => rules.updateGrantOutcome(db, office, g.id, { outcome: 'Completed', sanctionDate: '', sanctionedAmount: 0, receivedAmount: 0 })).toThrow(/sanction date/);
+    expect(() => rules.updateGrantOutcome(db, office, g.id, { outcome: 'Ongoing', sanctionDate: '2999-01-01', sanctionedAmount: 100000, receivedAmount: 0 })).toThrow(/future/);
+    rules.updateGrantOutcome(db, office, g.id, { outcome: 'Completed', sanctionDate: '2024-01-15', sanctionedAmount: 100000, receivedAmount: 100000 });
     expect(db.grants.find((x) => x.id === g.id)!.outcome).toBe('Completed');
   });
 
@@ -432,7 +436,7 @@ describe('accreditation reports (NAAC, NIRF)', () => {
     ({ ...base(id, 'EMP1001', status), entryType, category: '', title: id, doi: '', month: 'Aug', year, issn: '1234-5678', venue: 'J', indexing, quartile, impactFactor: 0, erfRelated: false, projectReference: '', openAccess: false, authors: [author('EMP1001')], pdfName: 'x.pdf' });
   const grant = (id: string, sanctionDate: string, source: string, amount: number, grantType = 'Research Project') =>
     ({ ...base(id, 'EMP1001'), unit: grantType === 'Consultancy' ? 'Consultancy' : 'Indian Grant', grantType, utn: '', title: id, description: '', callTitle: '', callSource: '', source, agency: `Agency ${id}`, agencyComment: '',
-      appliedDate: '2020-01-01', appliedAmount: amount, durationMonths: 24, erfRelated: false, matchingGrant: false, contactNumber: '', outcome: 'Sanctioned', sanctionDate, sanctionedAmount: amount, receivedAmount: amount / 2, investigators: [inv('EMP1001')], enclosures: [], otherRemarks: '' });
+      appliedDate: '2020-01-01', appliedAmount: amount, durationMonths: 24, erfRelated: false, matchingGrant: false, contactNumber: '', outcome: 'Ongoing', sanctionDate, sanctionedAmount: amount, receivedAmount: amount / 2, investigators: [inv('EMP1001')], enclosures: [], otherRemarks: '' });
   const patent = (id: string, stage: string, filingDate: string, grantDate = '') =>
     ({ ...base(id, 'EMP1001'), ipType: 'Patent', ipTypeOther: '', title: id, description: '', stage, applicationNumber: id, filingDate, grantDate, office: 'IPO', owner: 'University', ownerOther: '', funding: '', licensed: false, licensee: '', coOwners: '', documentName: '', agreementName: '', declared: true });
   const set = (x: Partial<DB>) => Object.assign(db, { publications: [], grants: [], fdps: [], conferences: [], awards: [], ipr: [], seedMoney: [], ...x });
@@ -489,5 +493,81 @@ describe('a faculty member with no designation', () => {
     expect(joinPresent([undefined, 'Biotechnology'])).toBe('Biotechnology');
     expect(joinPresent(['Professor', 'Biotechnology'])).toBe('Professor, Biotechnology');
     expect(joinPresent(['F0012', ' '], ' · ')).toBe('F0012');
+  });
+});
+
+describe('grant status and progress', () => {
+  const g = (over: Partial<Grant>) => ({ outcome: 'Ongoing', sanctionDate: '2025-01-01', durationMonths: 24, sanctionedAmount: 1000000, receivedAmount: 250000, ...over }) as Grant;
+  it('works out time through the term and funds received; only for Ongoing and Completed grants', () => {
+    const p = grantProgress(g({}), '2026-01-01')!;
+    expect([p.end, p.monthsDone, p.timePct, p.fundsPct, p.overdue]).toEqual(['2027-01-01', 12, 50, 25, false]);
+    expect(grantProgress(g({}), '2027-06-01')!.overdue).toBe(true); // term over, not yet marked Completed
+    expect(grantProgress(g({ outcome: 'Completed' }), '2025-06-01')!.timePct).toBe(100);
+    expect(grantProgress(g({ outcome: 'Applied' }), '2026-01-01')).toBeNull();
+    expect(grantProgress(g({ sanctionDate: '' }), '2026-01-01')).toBeNull();
+  });
+  it('the sample data has Applied, Ongoing, Completed and Not Sanctioned grants, and no old "Sanctioned" status', () => {
+    const outcomes = new Set(createSeed().grants.map((x) => x.outcome as string));
+    expect([...outcomes].sort()).toEqual(['Applied', 'Completed', 'Not Sanctioned', 'Ongoing']);
+  });
+});
+
+describe('field limits (2026-12-08)', () => {
+  it('date of birth must give an age from 25 to 80', () => {
+    expect(dobProblem('', '2026-12-08')).toBe('');
+    expect(dobProblem('2001-12-08', '2026-12-08')).toBe('');
+    expect(dobProblem('2001-12-09', '2026-12-08')).toMatch(/between 25 and 80/);
+    expect(dobProblem('1945-12-09', '2026-12-08')).toBe('');
+    expect(dobProblem('1945-12-08', '2026-12-08')).toMatch(/between 25 and 80/);
+    expect(dobProblem('1990-02-30', '2026-12-08')).toMatch(/valid date/);
+    const b = rules.normalizeBiodata(db.biodata.find((x) => x.facultyId === 'EMP1001')!);
+    const f = db.faculty.find((x) => x.id === 'EMP1001')!;
+    expect(() => rules.proposeProfileChange(db, fac('EMP1001'), { biodata: { ...b, dob: '2015-01-01' }, contact: f }, true)).toThrow(/between 25 and 80/);
+  });
+
+  it('dates must be real and from 1950; money from 0 to ₹1,000 crore', () => {
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), fromDate: '1949-12-31' }, false)).toThrow(/from 1950 onwards/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), toDate: '2026-02-30' }, false)).toThrow(/real date/);
+    const award = { category: 'Award', title: 'A', awardedBy: 'B', level: 'National', awardDate: '2026-01-01', certificateName: 'c.pdf' };
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'awards', { ...award, prizeAmount: 2e10 }, false)).toThrow(/1,000 crore/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'awards', { ...award, certificateName: '' }, true)).toThrow(/certificate/);
+    expect(boundsErrors('awards', { ...award, prizeAmount: -1 })).toEqual({ prizeAmount: 'Prize amount cannot be negative.' });
+  });
+
+  it('grant duration, investigator shares, FDP hours and event length have sensible bounds', () => {
+    const grant = { unit: 'Indian Grant', grantType: 'Research Project', title: 'T', agency: 'DST', appliedDate: '2026-08-01', appliedAmount: 100000, durationMonths: 12,
+      investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', sharePct: 100 }] };
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', { ...grant, durationMonths: 0 }, false)).toThrow(/whole months/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', { ...grant, durationMonths: 121 }, false)).toThrow(/whole months/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', { ...grant, investigators: [{ kind: 'Faculty', code: 'EMP1001', name: 'A', role: 'PI', sharePct: 150 }, { kind: 'External', name: 'B', role: 'Co-I', sharePct: -50 }] }, false)).toThrow(/between 0% and 100%/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', { ...grant, appliedDate: '2099-01-01' }, false)).toThrow(/future/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'grants', grant, true)).toThrow(/proposal document/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), hours: 51 }, false)).toThrow(/10 hours per day/);
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), fromDate: '2025-01-01', toDate: '2026-08-05' }, false)).toThrow(/at most a year/);
+  });
+
+  it('profile years, ORCID and Scopus ID formats', () => {
+    expect(yearsProblem([{ year: '1949' }], 'Educational qualifications', ['year'], 2026)).toMatch(/row 1/);
+    expect(yearsProblem([{ from: '2010', to: 'Present' }, { from: '2015', to: '2012' }], 'Experience', ['from', 'to'], 2026)).toMatch(/row 2: the end year/);
+    expect(yearsProblem([{ from: '2010', to: '2027' }], 'Experience', ['from', 'to'], 2026)).toMatch(/or Present/);
+    expect(idProblem('0000-0002-1825-0097', '57193456789')).toBe('');
+    expect(idProblem('', 'AB123')).toMatch(/Scopus Author ID/);
+  });
+
+  it('the sample data meets every limit', () => {
+    const d = createSeed();
+    const today = new Date().toISOString().slice(0, 10), year = new Date().getFullYear();
+    const kinds = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'] as const;
+    for (const k of kinds) for (const r of d[k] as object[]) expect(boundsProblem(k, r), `${k} ${(r as { id: string }).id}`).toBe('');
+    for (const g of d.grants) expect(g.durationMonths >= 1 && g.durationMonths <= 120, g.id).toBe(true);
+    for (const f of d.fdps) expect(daysInclusive(f.fromDate, f.toDate) <= 366 && f.hours > 0 && f.hours <= daysInclusive(f.fromDate, f.toDate) * 10, f.id).toBe(true);
+    for (const c of d.conferences) expect(daysInclusive(c.fromDate, c.toDate) <= 31, c.id).toBe(true);
+    for (const p of d.publications) expect(p.impactFactor >= 0 && p.impactFactor <= 1000, p.id).toBe(true);
+    for (const b of d.biodata) {
+      expect(dobProblem(b.dob, today), b.facultyId).toBe('');
+      expect(yearsProblem(b.qualifications, 'q', ['year'], year) || yearsProblem(b.experience, 'e', ['from', 'to'], year) || yearsProblem(b.memberships, 'm', ['since'], year)
+        || yearsProblem(b.supervision, 's', ['year'], year) || yearsProblem(b.engagement, 'g', ['from', 'to'], year), b.facultyId).toBe('');
+    }
+    for (const f of d.faculty) expect(idProblem(f.orcid, f.scopusId), f.id).toBe('');
   });
 });

@@ -1,6 +1,6 @@
 import { creditedFaculty } from './domain';
 import type {
-  AnyRecord, Biodata, Conference, DB, EntityKind, Faculty, Fdp, Grant, Honour, IntellectualProperty, Publication, SeedMoney, Weights,
+  AnyRecord, Biodata, Conference, DB, EntityKind, Faculty, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, Publication, SeedMoney, StudentCollaboration, Weights,
 } from './types';
 import { MONTHS, ipIsGranted } from './types';
 import { inUnit } from './org';
@@ -21,6 +21,8 @@ export function dateOf(kind: EntityKind, r: AnyRecord): string {
     case 'conferences': return (r as Conference).fromDate;
     case 'awards': return (r as Honour).awardDate;
     case 'ipr': return (r as IntellectualProperty).filingDate;
+    case 'students': return (r as StudentCollaboration).fromDate;
+    case 'industry': return (r as IndustryProject).fromDate;
   }
 }
 
@@ -73,7 +75,7 @@ export function scoreRecord(kind: EntityKind, r: AnyRecord, w: Weights): number 
     }
     case 'grants': {
       const g = r as Grant;
-      if (g.outcome !== 'Sanctioned' && g.outcome !== 'Completed') return 1; // credit for applying
+      if (!isSanctioned(g)) return 1; // credit for applying
       return w.grantSanctioned + Math.min(20, (g.sanctionedAmount / 100000) * w.grantPerLakh);
     }
     case 'seedMoney': return w.seedMoney;
@@ -97,6 +99,8 @@ export function scoreRecord(kind: EntityKind, r: AnyRecord, w: Weights): number 
       if (!granted) return 0; // other kinds of IP count once granted / registered
       return ({ Design: w.design ?? 3, Copyright: w.copyright ?? 3, Trademark: w.trademark ?? 2 } as Record<string, number>)[x.ipType] ?? w.ipOther ?? 2;
     }
+    // Student collaborations and industry projects are recorded and shown, but not yet part of the performance score.
+    case 'students': case 'industry': return 0;
   }
 }
 
@@ -125,7 +129,25 @@ export interface FacultyStats {
   biodata: number; // completeness %
 }
 
-export const isSanctioned = (g: Grant) => g.outcome === 'Sanctioned' || g.outcome === 'Completed';
+/** Sanctioned: the grant is running (Ongoing) or has finished (Completed). */
+export const isSanctioned = (g: Grant) => g.outcome === 'Ongoing' || g.outcome === 'Completed';
+
+/** Where a sanctioned grant stands: time through its term (sanction date + duration) and money received so far. */
+export interface GrantProgress { start: string; end: string; monthsDone: number; months: number; timePct: number; fundsPct: number; overdue: boolean }
+export function grantProgress(g: Grant, today = new Date().toISOString().slice(0, 10)): GrantProgress | null {
+  if (!isSanctioned(g) || !g.sanctionDate || g.durationMonths <= 0) return null;
+  const s = new Date(`${g.sanctionDate}T00:00:00Z`);
+  const e = new Date(s); e.setUTCMonth(e.getUTCMonth() + g.durationMonths);
+  const end = e.toISOString().slice(0, 10);
+  const t = new Date(`${today}T00:00:00Z`).getTime();
+  const span = e.getTime() - s.getTime();
+  const done = g.outcome === 'Completed' ? 1 : Math.min(1, Math.max(0, (t - s.getTime()) / span));
+  return {
+    start: g.sanctionDate, end, months: g.durationMonths, monthsDone: Math.round(done * g.durationMonths), timePct: Math.round(done * 100),
+    fundsPct: g.sanctionedAmount > 0 ? Math.min(100, Math.round((g.receivedAmount / g.sanctionedAmount) * 100)) : 0,
+    overdue: g.outcome === 'Ongoing' && today > end, // the term has run out but the Office has not marked it Completed
+  };
+}
 
 export function facultyStats(db: DB, f: Filter): FacultyStats[] {
   const w = db.settings.weights;

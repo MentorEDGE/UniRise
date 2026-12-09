@@ -47,7 +47,7 @@ public class UploadController {
 	/** Shown in the browser tab; everything else downloads. */
 	static final Set<String> INLINE = Set.of("pdf", "jpg", "jpeg", "png", "gif", "webp");
 	static String ext(String name) { String n = name == null ? "" : name.trim().toLowerCase(); int i = n.lastIndexOf('.'); return i < 0 ? "" : n.substring(i + 1); }
-	private static final List<String> KINDS = List.of("publications", "grants", "seedMoney", "fdps", "conferences", "awards", "ipr");
+	private static final List<String> KINDS = Records.KINDS;
 	private final AccessService access;
 	private final DataSlice slice;
 	private final AppProperties props;

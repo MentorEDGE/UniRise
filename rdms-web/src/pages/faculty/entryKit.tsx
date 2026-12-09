@@ -6,7 +6,7 @@ import { ENTITIES } from '../../lib/entities';
 import { emptyBase, getDB, isEditable, saveRecord, useStore } from '../../lib/store';
 import type { Uploaded } from '../../lib/store';
 import type { AnyRecord, Author, AuthorKind, CustomField, CustomValue, EntityKind, Investigator } from '../../lib/types';
-import { AUTHOR_KINDS, customFieldsOf } from '../../lib/types';
+import { AUTHOR_KINDS, customFieldsOf, boundsErrors } from '../../lib/types';
 
 export type Errors = Record<string, string>;
 
@@ -46,7 +46,7 @@ export function useEntry<T extends AnyRecord>(kind: EntityKind, blank: (facultyI
   const [busy, setBusy] = useState(false);
   const save = async (submit: boolean) => {
     if (busy) return;
-    const errs = { ...validate(rec, submit), ...customErrors(fields, rec.custom, submit) };
+    const errs = { ...boundsErrors(kind, rec), ...validate(rec, submit), ...customErrors(fields, rec.custom, submit) };
     setErrors(errs);
     if (Object.keys(errs).length) { setFailure('Please correct the highlighted fields.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     setBusy(true);
@@ -195,6 +195,7 @@ export function selfInvestigator(facultyId: string, sharePct = 100): Investigato
 export function validateInvestigators(list: Investigator[], selfId: string, errs: Errors) {
   if (!list.length) errs.investigators = 'Add at least one investigator.';
   else if (!list.some((i) => i.code === selfId)) errs.investigators = 'You must be one of the investigators.';
+  else if (list.some((x) => (x.sharePct || 0) < 0 || (x.sharePct || 0) > 100)) errs.investigators = "Each investigator's share must be between 0% and 100%.";
   else if (list.reduce((a, x) => a + (x.sharePct || 0), 0) !== 100) errs.investigators = 'Investigator shares must add up to 100%.';
   else if (list.filter((i) => i.role === 'PI').length !== 1) errs.investigators = 'There must be exactly one PI.';
   else if (list.some((i) => !i.name.trim())) errs.investigators = 'Every investigator needs a name.';

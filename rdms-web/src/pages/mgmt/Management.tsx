@@ -11,7 +11,7 @@ import { RecordDetail } from '../shared/RecordDetail';
 import { Tile } from './Analytics';
 import { useAnalyticsFilter } from './filters';
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 
 /** Performance view of one faculty member (scores, targets, trends); the research profile links here. */
 export function Faculty360({ facultyId: given }: { facultyId?: string }) {

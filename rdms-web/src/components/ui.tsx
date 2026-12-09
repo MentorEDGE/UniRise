@@ -78,9 +78,12 @@ export function YesNo({ value, onChange }: { value: boolean; onChange: (v: boole
  * elsewhere (the prototype server) only the file name is kept, as before. Documents, images and ZIP files up to 10 MB.
  */
 /** The file kinds every upload field accepts (the API allows the same; programs and web pages are refused). */
+/** Photographs, as on an award: shown as pictures. */
+export const PHOTO_TYPES = '.jpg,.jpeg,.png,.webp';
 export const FILE_TYPES = '.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv,.jpg,.jpeg,.png,.gif,.webp,.heic,.tif,.tiff,.zip';
-export function FileName({ value, onChange, accept = FILE_TYPES, file, onFile, onDone }: {
+export function FileName({ value, onChange, accept = FILE_TYPES, file, onFile, onDone, imagesOnly = false }: {
   value: string; onChange: (v: string) => void; accept?: string;
+  /** Photographs only: JPEG, PNG or WebP. */ imagesOnly?: boolean;
   /** The stored file for this field, if any. */ file?: FileRef;
   /** Called with the stored file once uploaded, null when removed or when only the name is kept. */ onFile?: (f: Uploaded | null) => void;
   /** For lists of files: called once a file is in (stored, or named only where uploads are off); not on failure. */ onDone?: (name: string, f: Uploaded | null) => void;
@@ -89,10 +92,11 @@ export function FileName({ value, onChange, accept = FILE_TYPES, file, onFile, o
   const [error, setError] = useState('');
   return (
     <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-      <input type="file" accept={accept} disabled={state === 'uploading'} onChange={async (e) => {
+      <input type="file" accept={imagesOnly ? PHOTO_TYPES : accept} disabled={state === 'uploading'} onChange={async (e) => {
         const f = e.target.files?.[0];
         if (!f) return;
         if (f.size > 10 * 1024 * 1024) { setError('The file must be 10 MB or smaller.'); setState('error'); e.target.value = ''; return; }
+        if (imagesOnly && !PHOTO_TYPES.split(',').includes('.' + (f.name.split('.').pop() ?? '').toLowerCase())) { setError('Choose a photo: a JPEG, PNG or WebP image.'); setState('error'); e.target.value = ''; return; }
         if (!FILE_TYPES.split(',').includes('.' + (f.name.split('.').pop() ?? '').toLowerCase())) { setError('This kind of file cannot be uploaded. Use a document (PDF, Word, Excel, PowerPoint, OpenDocument, text, CSV), an image or a ZIP file.'); setState('error'); e.target.value = ''; return; }
         setError(''); onChange(f.name);
         if (!onFile && !onDone) return;

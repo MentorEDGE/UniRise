@@ -117,6 +117,87 @@ export function linkAllowed(key: keyof ProfileLinks, url: string) {
   return !def?.hosts.length || def.hosts.some((h) => host === h || host.endsWith(`.${h}`));
 }
 export const ENGAGEMENT_TYPES = ['Editorial board', 'Professional society', 'Industry / advisory', 'Policy contribution', 'Other'];
+/** Sensible bounds on what is typed (2026-12-08), mirrored in the API (Records.java). */
+export const FIELD_LIMITS = { earliestYear: 1950, maxText: 5000, maxDurationMonths: 120, maxFdpDays: 366, maxConferenceDays: 31, maxHoursPerDay: 10, maxAmount: 10_000_000_000, maxImpactFactor: 1000, maxCount: 100_000 } as const;
+export const EARLIEST_DATE = `${FIELD_LIMITS.earliestYear}-01-01`;
+/** A real calendar date written YYYY-MM-DD. */
+export function isRealDate(s: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  if (!m) return false;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  return d.getUTCFullYear() === +m[1] && d.getUTCMonth() === +m[2] - 1 && d.getUTCDate() === +m[3];
+}
+/** Whole days from one date to another, counting both (1 for a one-day event). */
+export function daysInclusive(from: string, to: string) { return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1; }
+/** The date and money fields of each kind, with the labels used in messages. */
+export const DATE_FIELDS: Partial<Record<string, Record<string, string>>> = {
+  grants: { appliedDate: 'Applied date' }, seedMoney: { appliedDate: 'Applied date' }, fdps: { fromDate: 'From date', toDate: 'To date' }, conferences: { fromDate: 'From date', toDate: 'To date' },
+  awards: { awardDate: 'Date received' }, ipr: { filingDate: 'Filing date', grantDate: 'Grant / registration date' }, students: { fromDate: 'Start date', toDate: 'End date' }, industry: { fromDate: 'Start date', toDate: 'End date' },
+};
+export const AMOUNT_FIELDS: Partial<Record<string, Record<string, string>>> = {
+  grants: { appliedAmount: 'Applied amount' }, conferences: { registrationFee: 'Registration fee', amountClaimed: 'Amount claimed', sponsorAmount: 'Sponsorship amount' },
+  awards: { prizeAmount: 'Prize amount' }, industry: { amount: 'Project value' },
+};
+/** The bounds every kind shares, per field: text length, real dates from 1950, and money from 0 to ₹1,000 crore. */
+export function boundsErrors(kind: string, r: object): Record<string, string> {
+  const errs: Record<string, string> = {};
+  const rec = r as Record<string, unknown>;
+  for (const [k, v] of Object.entries(rec)) if (typeof v === 'string' && v.length > FIELD_LIMITS.maxText) errs[k] = `Keep this under ${FIELD_LIMITS.maxText.toLocaleString('en-IN')} characters.`;
+  for (const [k, label] of Object.entries(DATE_FIELDS[kind] ?? {})) {
+    const v = String(rec[k] ?? '');
+    if (v && (!isRealDate(v) || v < EARLIEST_DATE)) errs[k] = `${label} must be a real date, from ${FIELD_LIMITS.earliestYear} onwards.`;
+  }
+  for (const [k, label] of Object.entries(AMOUNT_FIELDS[kind] ?? {})) {
+    const v = Number(rec[k] ?? 0);
+    if (v < 0) errs[k] = `${label} cannot be negative.`;
+    else if (v > FIELD_LIMITS.maxAmount) errs[k] = `${label} is too large: the most is ₹1,000 crore.`;
+  }
+  return errs;
+}
+/** The first message of boundsErrors as the server gives it, or ''. */
+export function boundsProblem(kind: string, r: object): string {
+  const rec = r as Record<string, unknown>;
+  if (Object.values(rec).some((v) => typeof v === 'string' && v.length > FIELD_LIMITS.maxText)) return `Keep each field under ${FIELD_LIMITS.maxText.toLocaleString('en-IN')} characters.`;
+  return Object.values(boundsErrors(kind, r))[0] ?? '';
+}
+/** Years typed in the profile tables: four digits from 1950 to this year; "to" may also be "Present". '' when all are fine. */
+export function yearsProblem(rows: object[], table: string, keys: string[], thisYear: number): string {
+  for (const [i, row] of rows.entries()) {
+    const x = row as Record<string, unknown>;
+    for (const k of keys) {
+      const v = String(x[k] ?? '').trim();
+      if (!v || (k === 'to' && v.toLowerCase() === 'present')) continue;
+      if (!/^\d{4}$/.test(v) || +v < FIELD_LIMITS.earliestYear || +v > thisYear) return `${table}, row ${i + 1}: enter a year from ${FIELD_LIMITS.earliestYear} to ${thisYear}${k === 'to' ? ', or Present.' : '.'}`;
+    }
+    const from = String(x.from ?? '').trim(), to = String(x.to ?? '').trim();
+    if (/^\d{4}$/.test(from) && /^\d{4}$/.test(to) && to < from) return `${table}, row ${i + 1}: the end year cannot be before the start year.`;
+  }
+  return '';
+}
+/** ORCID and Scopus Author ID formats, or '' when both are fine (blank is allowed). */
+export function idProblem(orcid: string, scopus: string): string {
+  if (orcid && !/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(orcid)) return 'ORCID must look like 0000-0002-1825-0097.';
+  if (scopus && !/^\d{6,15}$/.test(scopus)) return 'The Scopus Author ID is a number (digits only), for example 57193456789.';
+  return '';
+}
+/** A faculty member's date of birth must give an age from 25 to 80, inclusive. */
+export const DOB_MIN_AGE = 25;
+export const DOB_MAX_AGE = 80;
+/** Completed years between a YYYY-MM-DD birth date and today; null when the date isn't a real date. */
+export function ageOn(dob: string, today: string): number | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dob);
+  if (!m) return null;
+  const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return null;
+  return +today.slice(0, 4) - +m[1] - (today.slice(5, 10) < dob.slice(5, 10) ? 1 : 0);
+}
+/** The message both the website and the server give, or '' when the date of birth is acceptable (blank is allowed). */
+export function dobProblem(dob: string, today: string): string {
+  if (!dob) return '';
+  const age = ageOn(dob, today);
+  if (age === null) return 'Enter a valid date of birth.';
+  return age < DOB_MIN_AGE || age > DOB_MAX_AGE ? `Date of birth must give an age between ${DOB_MIN_AGE} and ${DOB_MAX_AGE} years.` : '';
+}
 export const SUPERVISION_DEGREES = ['PhD', 'MPhil', 'Masters'];
 export const SUPERVISION_STATUS = ['Current', 'Completed'];
 export const COURSE_LEVELS = ['Undergraduate', 'Postgraduate', 'Doctoral'];
@@ -255,7 +336,8 @@ export interface Publication extends Base {
 export const GRANT_UNITS = ['Indian Grant', 'International Grant', 'Consultancy'];
 export const GRANT_TYPES = ['Research Project', 'Consultancy', 'Infrastructure', 'Fellowship', 'Industry Sponsored'];
 export const GRANT_SOURCES = ['Central Government', 'State Government', 'Industry', 'International Agency', 'Private Foundation'];
-export const GRANT_OUTCOMES = ['Applied', 'Sanctioned', 'Not Sanctioned', 'Completed'] as const;
+/** Grant status, set by the Office of Research after approval: Applied → Ongoing (sanctioned, running) → Completed; or Not Sanctioned. */
+export const GRANT_OUTCOMES = ['Applied', 'Ongoing', 'Completed', 'Not Sanctioned'] as const;
 export type GrantOutcome = (typeof GRANT_OUTCOMES)[number];
 
 export interface Investigator {
@@ -345,7 +427,17 @@ export interface Conference extends Base {
   amountClaimed: number;
   award: string;
   certificateName: string;
+  /** A conference the faculty member conducted (participation 'Organised', 2026-12-07); empty or 0 otherwise. */
+  organisingRole: string; // CONDUCT_ROLES
+  sponsoredBy: string; // sponsoring or funding body
+  sponsorAmount: number; // ₹ received from sponsors, 0 if none
+  participants: number;
+  papersPresented: number;
+  reportName: string; // brochure or event report
 }
+/** The participation value for a conference the faculty member conducted. */
+export const CONDUCTED = 'Organised';
+export const CONDUCT_ROLES = ['Convener', 'Co-convener', 'Organising Secretary', 'Coordinator', 'Organising Committee Member'];
 
 export const AWARD_CATEGORIES = ['Award', 'Honour / Distinction', 'Fellowship of a Learned Society', 'Best Paper / Presentation', 'Academic or Editorial Recognition', 'Scholarship / Travel Grant'];
 
@@ -359,7 +451,10 @@ export interface Honour extends Base {
   citation: string; // what it recognises
   prizeAmount: number; // ₹, 0 if none
   certificateName: string;
+  photos: string[]; // photographs of the occasion (file names, at most AWARD_PHOTOS_MAX), shown beside the certificate
 }
+export const AWARD_PHOTOS_MAX = 5;
+export const isPhotoName = (n: string) => /\.(jpe?g|png|webp)$/i.test(n.trim());
 
 /** Intellectual property, as on the institution's IP submission form. */
 export const IP_TYPES = ['Patent', 'Design', 'Copyright', 'Trademark', 'Other'];
@@ -393,7 +488,50 @@ export interface IntellectualProperty extends Base {
 /** The type as shown: the text entered for 'Other'. */
 export const ipTypeLabel = (x: { ipType: string; ipTypeOther?: string }) => (x.ipType === 'Other' ? x.ipTypeOther?.trim() || 'Other' : x.ipType);
 
-export type EntityKind = 'publications' | 'grants' | 'seedMoney' | 'fdps' | 'conferences' | 'awards' | 'ipr';
+/** Work that runs over time: student collaborations and industry projects. */
+export const WORK_STATUS = ['Ongoing', 'Completed'];
+
+/** Student collaborations (2026-12-07): a faculty member's research with PhD and Masters students. */
+export const STUDENT_DEGREES = ['PhD', 'Masters', 'MPhil'];
+export const STUDENT_ROLES = ['Supervisor', 'Co-supervisor', 'Project Guide', 'Co-author / Collaborator', 'Mentor'];
+export const STUDENT_COLLAB_TYPES = ['Thesis / Dissertation', 'Research Project', 'Joint Publication', 'Patent / IP', 'Conference Presentation', 'Competition / Hackathon', 'Other'];
+export interface StudentCollaboration extends Base {
+  studentName: string;
+  enrolmentNumber: string; // registration / roll number, if known
+  degree: string; // STUDENT_DEGREES
+  programme: string; // e.g. M.Tech Computer Science, PhD Physics
+  collaborationType: string; // STUDENT_COLLAB_TYPES
+  role: string; // the faculty member's role, STUDENT_ROLES
+  title: string; // project or thesis title
+  fromDate: string;
+  toDate: string; // '' while ongoing
+  workStatus: string; // WORK_STATUS: Ongoing or Completed (not the approval status)
+  outcome: string; // results: papers, patents, prizes, placements
+  linkedRecords: string; // UniRise ids of related records, e.g. PUB1234
+  documentName: string; // proof, e.g. supervision allotment or project approval letter (optional)
+}
+
+/** Industry projects (2026-12-07): work a faculty member has done with companies. */
+export const INDUSTRY_PROJECT_TYPES = ['Consultancy', 'Sponsored Research', 'Joint Research', 'Product / Technology Development', 'Testing & Services', 'Training / Internship Programme', 'Other'];
+export const INDUSTRY_ROLES = ['Principal Investigator', 'Co-Investigator', 'Consultant', 'Team Member'];
+export const INDUSTRY_SECTORS = ['Information Technology', 'Manufacturing', 'Automotive', 'Pharmaceuticals', 'Healthcare', 'Energy', 'Electronics', 'Construction', 'Agriculture', 'Finance', 'Telecommunications', 'Biotechnology'];
+export interface IndustryProject extends Base {
+  company: string;
+  sector: string;
+  projectType: string; // INDUSTRY_PROJECT_TYPES
+  title: string;
+  description: string;
+  role: string; // INDUSTRY_ROLES
+  amount: number; // ₹ value of the project, 0 if none
+  fromDate: string;
+  toDate: string; // '' while ongoing
+  workStatus: string; // WORK_STATUS: Ongoing or Completed (not the approval status)
+  contactPerson: string; // company contact: name and designation
+  outcome: string; // deliverables and results
+  agreementName: string; // MoU, work order or agreement
+}
+
+export type EntityKind = 'publications' | 'grants' | 'seedMoney' | 'fdps' | 'conferences' | 'awards' | 'ipr' | 'students' | 'industry';
 export const ENTITY_LABEL: Record<EntityKind, string> = {
   publications: 'Publication',
   grants: 'Grant',
@@ -402,6 +540,8 @@ export const ENTITY_LABEL: Record<EntityKind, string> = {
   conferences: 'Conference',
   awards: 'Honour / Award',
   ipr: 'Intellectual Property',
+  students: 'Student Collaboration',
+  industry: 'Industry Project',
 };
 
 export interface Weights {
@@ -515,12 +655,14 @@ export interface DB {
   conferences: Conference[];
   awards: Honour[];
   ipr: IntellectualProperty[];
+  students: StudentCollaboration[];
+  industry: IndustryProject[];
   profileChanges: ProfileChange[];
   notices: Notice[];
   seq: number;
 }
 
-export type AnyRecord = Publication | Grant | SeedMoney | Fdp | Conference | Honour | IntellectualProperty;
+export type AnyRecord = Publication | Grant | SeedMoney | Fdp | Conference | Honour | IntellectualProperty | StudentCollaboration | IndustryProject;
 
 /** Is this record type used at the institution (G28)? */
 export const kindOn = (s: Settings, kind: EntityKind) => s.features?.[kind] !== false;

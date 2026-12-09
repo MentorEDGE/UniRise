@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { dateOf, inr, isSanctioned, lakh } from '../lib/analytics';
-import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../lib/types';
+import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, Publication, SeedMoney, StudentCollaboration } from '../lib/types';
 import { ipIsGranted, ipTypeLabel } from '../lib/types';
 import { useTheme } from '../lib/theme';
 
@@ -51,6 +51,15 @@ function config(kind: EntityKind, deptOf: (r: AnyRecord) => string) {
       noun: 'patents, copyrights and trademarks', metrics: [count],
       dims: [yr, { id: 'type', label: 'Type', of: (r: AnyRecord) => ipTypeLabel(r as IntellectualProperty), order: 'count' }, { id: 'stage', label: 'Status', of: (r: AnyRecord) => (r as IntellectualProperty).stage, order: 'count' }, { id: 'owner', label: 'Owner', of: (r: AnyRecord) => (r as IntellectualProperty).owner, order: 'count' }, dept] as Dim[],
     };
+    case 'students': return {
+      noun: 'student collaborations', metrics: [count],
+      dims: [yr, dept, { id: 'degree', label: 'Degree', of: (r: AnyRecord) => (r as StudentCollaboration).degree, order: 'count' }, { id: 'type', label: 'Kind of collaboration', of: (r: AnyRecord) => (r as StudentCollaboration).collaborationType, order: 'count' }, { id: 'work', label: 'Ongoing or completed', of: (r: AnyRecord) => (r as StudentCollaboration).workStatus, order: 'count' }] as Dim[],
+    };
+    case 'industry': return {
+      noun: 'industry projects',
+      metrics: [count, { id: 'value', label: 'Project value', of: (r: AnyRecord) => (r as IndustryProject).amount, fmt: lakh }] as Metric[],
+      dims: [yr, dept, { id: 'type', label: 'Project type', of: (r: AnyRecord) => (r as IndustryProject).projectType, order: 'count' }, { id: 'sector', label: 'Sector', of: (r: AnyRecord) => (r as IndustryProject).sector || '—', order: 'count' }, { id: 'company', label: 'Company', of: (r: AnyRecord) => (r as IndustryProject).company, order: 'count' }] as Dim[],
+    };
     default: return {
       noun: 'conferences', metrics: [count],
       dims: [yr, dept, { id: 'level', label: 'Level', of: (r: AnyRecord) => (r as Conference).level, order: 'count' }, { id: 'type', label: 'Participation', of: (r: AnyRecord) => (r as Conference).participation, order: 'count' }] as Dim[],
@@ -74,7 +83,7 @@ function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
   if (kind === 'grants') {
     const g = rows as Grant[];
     const s = g.filter(isSanctioned);
-    return [['Total grants and fellowships', n], ['Sanctioned', String(s.length)], ['Sanctioned funding', inr(s.reduce((a, x) => a + x.sanctionedAmount, 0))], ['Fellowships', String(g.filter((x) => x.grantType === 'Fellowship').length)]];
+    return [['Total grants and fellowships', n], ['Ongoing', String(g.filter((x) => x.outcome === 'Ongoing').length)], ['Completed', String(g.filter((x) => x.outcome === 'Completed').length)], ['Sanctioned funding', inr(s.reduce((a, x) => a + x.sanctionedAmount, 0))]];
   }
   if (kind === 'seedMoney') {
     const m = rows as SeedMoney[];
@@ -92,6 +101,14 @@ function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
     const x = rows as IntellectualProperty[];
     const patents = x.filter((r) => r.ipType === 'Patent');
     return [['Total intellectual property', n], ['Patents filed', String(patents.length)], ['Patents granted', String(patents.filter((r) => ipIsGranted(r.stage)).length)], ['Licensed / commercialised', String(x.filter((r) => r.licensed).length)]];
+  }
+  if (kind === 'students') {
+    const x = rows as StudentCollaboration[];
+    return [['Total collaborations', n], ['With PhD students', String(x.filter((r) => r.degree === 'PhD').length)], ['With Masters / MPhil students', String(x.filter((r) => r.degree !== 'PhD').length)], ['Ongoing', String(x.filter((r) => r.workStatus === 'Ongoing').length)]];
+  }
+  if (kind === 'industry') {
+    const x = rows as IndustryProject[];
+    return [['Total industry projects', n], ['Companies', String(new Set(x.map((r) => r.company.trim().toLowerCase())).size)], ['Ongoing', String(x.filter((r) => r.workStatus === 'Ongoing').length)], ['Project value', inr(x.reduce((a, r) => a + r.amount, 0))]];
   }
   const c = rows as Conference[];
   return [['Total conferences', n], ['National', String(c.filter((x) => x.level !== 'International').length)], ['International', String(c.filter((x) => x.level === 'International').length)], ['Papers presented', String(c.filter((x) => x.participation.includes('Presented')).length)]];

@@ -8,7 +8,7 @@ import { Alert, Panel, ToastProvider } from './components/ui';
 import { bootstrap, useStore } from './lib/store';
 import type { EntityKind, Role } from './lib/types';
 import { ENTITY_LABEL, kindOn } from './lib/types';
-import { AwardEntry, ConferenceEntry, FdpEntry, GrantEntry, IpEntry, PublicationEntry, SeedMoneyEntry } from './pages/faculty/Entries';
+import { AwardEntry, ConferenceEntry, FdpEntry, GrantEntry, IndustryEntry, IpEntry, PublicationEntry, SeedMoneyEntry, StudentEntry } from './pages/faculty/Entries';
 import { FacultyHome } from './pages/faculty/FacultyHome';
 import { MySubmissions } from './pages/faculty/Submissions';
 import { DepartmentAnalytics, FacultyPerformance, ParticipationAnalytics } from './pages/mgmt/Analytics';
@@ -138,6 +138,8 @@ export default function App() {
             <Route path="conferences" element={<Only role={ALL}><RecordView kind="conferences" /></Only>} />
             <Route path="awards" element={<Only role={ALL}><RecordView kind="awards" /></Only>} />
             <Route path="ipr" element={<Only role={ALL}><RecordView kind="ipr" /></Only>} />
+            <Route path="students" element={<Only role={ALL}><RecordView kind="students" /></Only>} />
+            <Route path="industry" element={<Only role={ALL}><RecordView kind="industry" /></Only>} />
             <Route path="reports/annual" element={<Only role={VIEWERS}><AnnualReport /></Only>} />
             <Route path="reports/naac" element={<Only role={VIEWERS}><AccreditationReport which="naac" /></Only>} />
             <Route path="reports/nirf" element={<Only role={VIEWERS}><AccreditationReport which="nirf" /></Only>} />
@@ -153,6 +155,8 @@ export default function App() {
             <Route path="conferences/entry" element={<Only role="faculty"><KindOn kind="conferences"><ConferenceEntry /></KindOn></Only>} />
             <Route path="awards/entry" element={<Only role="faculty"><KindOn kind="awards"><AwardEntry /></KindOn></Only>} />
             <Route path="ipr/entry" element={<Only role="faculty"><KindOn kind="ipr"><IpEntry /></KindOn></Only>} />
+            <Route path="students/entry" element={<Only role="faculty"><KindOn kind="students"><StudentEntry /></KindOn></Only>} />
+            <Route path="industry/entry" element={<Only role="faculty"><KindOn kind="industry"><IndustryEntry /></KindOn></Only>} />
             <Route path="biodata" element={<Only role="faculty"><BiodataView /></Only>} />
             <Route path="biodata/edit" element={<Only role="faculty"><BiodataEdit /></Only>} />
             <Route path="performance" element={<Only role="faculty"><SelfPerformance /></Only>} />

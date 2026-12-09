@@ -1,4 +1,6 @@
 import { Suspense, useMemo, useState } from 'react';
+import { GrantProgressBar } from '../../components/grantProgress';
+import { PhotoStrip } from '../../components/photos';
 import { lazyPart } from '../../lib/lazyPart';
 import { FollowMe } from '../../components/FollowMe';
 import type { ReactNode } from 'react';
@@ -9,13 +11,13 @@ import { SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } fro
 import { creditedFaculty } from '../../lib/domain';
 import { saveFaculty, useStore } from '../../lib/store';
 import type { EntityKind, Faculty, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../../lib/types';
-import { EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, SDGS, ipTypeLabel, latestFirst, listOf, withCurrent } from '../../lib/types';
+import { EARLIEST_DATE, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, FIELD_LIMITS, SDGS, idProblem, ipTypeLabel, isRealDate, kindOn, latestFirst, listOf, withCurrent } from '../../lib/types';
 import { RecordDetail } from './RecordDetail';
 import { NetworkGraph, outputsOf } from '../../components/network';
 
 const CollabMap = lazyPart(() => import('../../components/CollabMap'));
 
-type Tab = 'overview' | 'network' | 'projects' | 'publications' | 'grants' | 'fdps' | 'conferences' | 'awards' | 'ipr' | 'teaching' | 'engagement';
+type Tab = 'overview' | 'network' | 'projects' | 'publications' | 'grants' | 'fdps' | 'conferences' | 'awards' | 'ipr' | 'industry' | 'students' | 'teaching' | 'engagement';
 type NetTab = 'graph' | 'map' | 'profiles' | 'units';
 
 const PUB_GROUPS: { label: string; types: Publication['entryType'][] }[] = [
@@ -60,13 +62,15 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
     const ipr = db.ipr.filter((a) => a.status === 'Approved' && a.facultyId === facultyId).sort((a, z) => z.filingDate.localeCompare(a.filingDate));
     const fdps = db.fdps.filter((a) => a.status === 'Approved' && a.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
     const confs = db.conferences.filter((a) => a.status === 'Approved' && a.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
+    const industry = (db.industry ?? []).filter((a) => a.status === 'Approved' && a.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
+    const students = (db.students ?? []).filter((a) => a.status === 'Approved' && a.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
     const projects = [
       ...grants.filter(isSanctioned).map((g) => ({ kind: 'grants' as const, r: g as Grant | SeedMoney, start: g.sanctionDate || g.appliedDate })),
       ...seed.map((s) => ({ kind: 'seedMoney' as const, r: s as Grant | SeedMoney, start: s.appliedDate })),
     ].sort((a, z) => z.start.localeCompare(a.start));
     const src = outputsOf(db, facultyId);
     const externalPeople = [...src.people.values()].filter((p) => p.type === 'external').map((p) => ({ p, n: src.items.filter((i) => i.who.includes(p.key)).length })).sort((a, z) => z.n - a.n || a.p.name.localeCompare(z.p.name));
-    return { pubs, grants, seed, awards, ipr, fdps, confs, projects, activity: activityByYear(db, facultyId), network: networkOf(db, facultyId, pubs, grants, seed), externalPeople };
+    return { pubs, grants, seed, awards, ipr, fdps, confs, industry, students, projects, activity: activityByYear(db, facultyId), network: networkOf(db, facultyId, pubs, grants, seed), externalPeople };
   }, [db, facultyId]);
 
   if (!f) return <Panel><Alert kind="error">Faculty member not found.</Alert></Panel>;
@@ -88,6 +92,8 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
     { id: 'conferences', label: 'Conferences', n: data.confs.length, icon: I.screen },
     { id: 'awards', label: 'Honours & Awards', n: data.awards.length, icon: I.trophy },
     { id: 'ipr', label: 'Intellectual Property', n: data.ipr.length, icon: I.bulb },
+    ...(kindOn(db.settings, 'industry') ? [{ id: 'industry' as Tab, label: 'Industry', n: data.industry.length, icon: I.box }] : []),
+    ...(kindOn(db.settings, 'students') ? [{ id: 'students' as Tab, label: 'Student Collaborations', n: data.students.length, icon: I.cap }] : []),
     { id: 'teaching', label: 'Teaching & Supervision', n: (b?.teaching.length ?? 0) + (b?.supervision.length ?? 0), icon: I.cap },
     { id: 'engagement', label: 'Engagement & Media', n: (b?.engagement.length ?? 0) + (b?.media.length ?? 0), icon: I.mic },
   ];
@@ -268,6 +274,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                     <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind, id: r.id })}>{r.title}</button>
                     <div className="rp-meta">{g ? `${g.agency} · ${g.grantType}` : 'Institution seed money'} · {role} · from {fmtDate(start)}{g?.durationMonths ? ` · ${g.durationMonths} months` : ''}</div>
                     <div className="rp-tags"><span className={`badge ${status === 'Completed' ? 'Approved' : 'Submitted'}`}>{status}</span><span className="tag">{inr(g ? g.sanctionedAmount : s!.sanctionedAmount)} sanctioned</span></div>
+                    {g && <GrantProgressBar g={g} />}
                   </li>
                 );
               })}</ol>
@@ -305,6 +312,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                   <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind: 'grants', id: g.id })}>{g.title}</button>
                   <div className="rp-meta">{g.agency} · {g.grantType} · {g.investigators.find((i) => i.code === facultyId)?.role ?? 'Investigator'} · applied {fmtDate(g.appliedDate)} for {inr(g.appliedAmount)}</div>
                   <div className="rp-tags"><span className={`badge ${isSanctioned(g) ? 'Approved' : g.outcome === 'Applied' ? 'Submitted' : 'Rejected'}`}>{g.outcome}</span>{isSanctioned(g) && <span className="tag">{inr(g.sanctionedAmount)} sanctioned</span>}</div>
+                  {isSanctioned(g) && <GrantProgressBar g={g} compact />}
                 </li>
               ))}</ol>
             ) : <p className="muted">No approved grant entries yet.</p>}
@@ -331,8 +339,8 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
               <ol className="rp-list">{data.confs.map((c) => (
                 <li key={c.id}>
                   <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind: 'conferences', id: c.id })}>{c.paperTitle || c.conferenceName}</button>
-                  <div className="rp-meta">{c.participation}{c.paperTitle ? ` · ${c.conferenceName}` : ''} · {c.venue}, {c.country} · {fmtDate(c.fromDate)}</div>
-                  <div className="rp-tags"><span className="tag">{c.level}</span><span className="tag">{c.mode}</span>{c.award && <span className="tag">{c.award}</span>}</div>
+                  <div className="rp-meta">{c.participation === 'Organised' ? `Conducted${c.organisingRole ? ` (${c.organisingRole})` : ''}` : c.participation}{c.paperTitle ? ` · ${c.conferenceName}` : ''} · {c.venue}, {c.country} · {fmtDate(c.fromDate)}</div>
+                  <div className="rp-tags"><span className="tag">{c.level}</span><span className="tag">{c.mode}</span>{c.award && <span className="tag">{c.award}</span>}{c.participation === 'Organised' && c.participants > 0 && <span className="tag">{c.participants} participants</span>}</div>
                 </li>
               ))}</ol>
             ) : <p className="muted">No approved conference participation yet.</p>}
@@ -347,7 +355,8 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                   <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind: 'awards', id: a.id })}>{a.title}</button>
                   <div className="rp-meta">{a.awardedBy} · {fmtDate(a.awardDate)}</div>
                   {a.citation && <div className="rp-cite">{a.citation}</div>}
-                  <div className="rp-tags"><span className="tag">{a.level}</span><span className="tag">{a.category}</span></div>
+                  <div className="rp-tags"><span className="tag">{a.level}</span><span className="tag">{a.category}</span>{(a.photos ?? []).length > 0 && <span className="tag">📷 {a.photos.length} photo{a.photos.length > 1 ? 's' : ''}</span>}</div>
+                  {(a.photos ?? []).length > 0 && <PhotoStrip r={a} names={a.photos} />}
                 </li>
               ))}</ol>
             ) : <p className="muted">No approved honours or awards yet.</p>}
@@ -367,6 +376,36 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                 </li>
               ))}</ol>
             ) : <p className="muted">No approved intellectual property yet.</p>}
+          </Section>
+        )}
+
+        {tab === 'industry' && (
+          <Section icon={I.box} title="Industry projects" sub={data.industry.length ? `${data.industry.filter((x) => x.workStatus === 'Ongoing').length} ongoing · ${inr(data.industry.reduce((a, x) => a + x.amount, 0))} in all` : undefined}>
+            {data.industry.length ? (
+              <ol className="rp-list">{data.industry.map((x) => (
+                <li key={x.id}>
+                  <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind: 'industry', id: x.id })}>{x.title}</button>
+                  <div className="rp-meta">{x.company}{x.sector ? ` · ${x.sector}` : ''} · {x.role} · {fmtDate(x.fromDate)} to {x.toDate ? fmtDate(x.toDate) : 'now'}</div>
+                  {x.outcome && <div className="rp-cite">{x.outcome}</div>}
+                  <div className="rp-tags"><span className={`badge ${x.workStatus === 'Completed' ? 'Approved' : 'Submitted'}`}>{x.workStatus}</span><span className="tag">{x.projectType}</span>{x.amount > 0 && <span className="tag">{inr(x.amount)}</span>}</div>
+                </li>
+              ))}</ol>
+            ) : <p className="muted">No approved industry projects yet.</p>}
+          </Section>
+        )}
+
+        {tab === 'students' && (
+          <Section icon={I.cap} title="Research with students" sub={data.students.length ? `${data.students.filter((x) => x.degree === 'PhD').length} PhD · ${data.students.filter((x) => x.degree !== 'PhD').length} Masters / MPhil` : undefined}>
+            {data.students.length ? (
+              <ol className="rp-list">{data.students.map((x) => (
+                <li key={x.id}>
+                  <button type="button" className="rp-title link-btn" onClick={() => setOpen({ kind: 'students', id: x.id })}>{x.title}</button>
+                  <div className="rp-meta">{x.studentName} ({x.degree}{x.programme ? `, ${x.programme}` : ''}) · {x.role} · {fmtDate(x.fromDate)} to {x.toDate ? fmtDate(x.toDate) : 'now'}</div>
+                  {x.outcome && <div className="rp-cite">{x.outcome}</div>}
+                  <div className="rp-tags"><span className={`badge ${x.workStatus === 'Completed' ? 'Approved' : 'Submitted'}`}>{x.workStatus}</span><span className="tag">{x.collaborationType}</span></div>
+                </li>
+              ))}</ol>
+            ) : <p className="muted">No approved student collaborations yet.</p>}
           </Section>
         )}
 
@@ -430,6 +469,10 @@ function OfficialDetails({ f, onClose }: { f: Faculty; onClose: () => void }) {
   const [leaving, setLeaving] = useState(false);
   const [exit, setExit] = useState({ reason: 'Retired', date: new Date().toISOString().slice(0, 10) });
   const save = async (next: Faculty, msg: string) => {
+    if (next.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(next.email.trim())) { setError('Enter a valid email address.'); return; }
+    if (next.joiningDate && (!isRealDate(next.joiningDate) || next.joiningDate < EARLIEST_DATE)) { setError(`The joining date must be a real date, from ${FIELD_LIMITS.earliestYear} onwards.`); return; }
+    const idError = idProblem(next.orcid.trim(), next.scopusId.trim());
+    if (idError) { setError(idError); return; }
     try { await saveFaculty(next); toast(msg); onClose(); } catch (e) { setError((e as Error).message); }
   };
   return (

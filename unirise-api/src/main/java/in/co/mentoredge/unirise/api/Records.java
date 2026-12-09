@@ -28,8 +28,8 @@ import org.springframework.stereotype.Service;
  */
 @Service
 public class Records {
-	public static final List<String> KINDS = List.of("publications", "grants", "seedMoney", "fdps", "conferences", "awards", "ipr");
-	static final Map<String, String> PREFIX = Map.of("publications", "PUB", "grants", "GRT", "seedMoney", "SM", "fdps", "FDP", "conferences", "CNF", "awards", "AWD", "ipr", "IPR");
+	public static final List<String> KINDS = List.of("publications", "grants", "seedMoney", "fdps", "conferences", "awards", "ipr", "students", "industry");
+	static final Map<String, String> PREFIX = Map.of("publications", "PUB", "grants", "GRT", "seedMoney", "SM", "fdps", "FDP", "conferences", "CNF", "awards", "AWD", "ipr", "IPR", "students", "STU", "industry", "IND");
 	/** A whole number in Indian grouping (5,00,000; 1,25,00,000): Java's number formats group only in threes. */
 	static String indian(long n) {
 		String s = Long.toString(Math.abs(n));
@@ -46,11 +46,61 @@ public class Records {
 	static final List<String> AUTHOR_KINDS = List.of("Faculty", "Student", "External", "Ex-Faculty", "Ex-Student");
 	static final List<String> LEVELS = List.of("Institutional", "State", "National", "International");
 	static final List<String> AWARD_CATEGORIES = List.of("Award", "Honour / Distinction", "Fellowship of a Learned Society", "Best Paper / Presentation", "Academic or Editorial Recognition", "Scholarship / Travel Grant");
+	/** A conference the faculty member conducted (2026-12-07): its participation value and the organiser roles. */
+	static final String CONDUCTED = "Organised";
+	static final List<String> CONDUCT_ROLES = List.of("Convener", "Co-convener", "Organising Secretary", "Coordinator", "Organising Committee Member");
+	/** Photographs of the occasion on an award (2026-12-07), beside the certificate. */
+	static final int AWARD_PHOTOS_MAX = 5;
 	static final List<String> IP_TYPES = List.of("Patent", "Design", "Copyright", "Trademark", "Other");
 	static final List<String> IP_STATUSES = List.of("Filed", "Published", "Granted / Registered");
 	static final List<String> IP_OWNERS = List.of("University", "Individual(s)", "Joint", "Other");
-	static final List<String> GRANT_OUTCOMES = List.of("Applied", "Sanctioned", "Not Sanctioned", "Completed");
+	/** Applied → Ongoing (sanctioned, the project running) → Completed; or Not Sanctioned. Set by the Office of Research. */
+	static final List<String> GRANT_OUTCOMES = List.of("Applied", "Ongoing", "Completed", "Not Sanctioned");
+	/** Student collaborations (2026-12-07): research with PhD and Masters students. */
+	static final List<String> STUDENT_DEGREES = List.of("PhD", "Masters", "MPhil");
+	static final List<String> STUDENT_ROLES = List.of("Supervisor", "Co-supervisor", "Project Guide", "Co-author / Collaborator", "Mentor");
+	static final List<String> STUDENT_COLLAB_TYPES = List.of("Thesis / Dissertation", "Research Project", "Joint Publication", "Patent / IP", "Conference Presentation", "Competition / Hackathon", "Other");
+	/** Industry projects (2026-12-07): work done with companies. */
+	static final List<String> INDUSTRY_PROJECT_TYPES = List.of("Consultancy", "Sponsored Research", "Joint Research", "Product / Technology Development", "Testing & Services", "Training / Internship Programme", "Other");
+	static final List<String> INDUSTRY_ROLES = List.of("Principal Investigator", "Co-Investigator", "Consultant", "Team Member");
+	static final List<String> WORK_STATUS = List.of("Ongoing", "Completed");
 	static final List<String> DECISIONS = List.of("Approved", "Rework", "Rejected");
+	/** Sensible bounds on what is typed (2026-12-08), mirrored in the website's types.ts (FIELD_LIMITS). */
+	static final int EARLIEST_YEAR = 1950, MAX_TEXT = 5000, MAX_DURATION_MONTHS = 120, MAX_FDP_DAYS = 366, MAX_CONFERENCE_DAYS = 31, MAX_HOURS_PER_DAY = 10;
+	static final double MAX_AMOUNT = 10_000_000_000d, MAX_IMPACT_FACTOR = 1000, MAX_COUNT = 100_000;
+	/** The date fields of each kind, with the label used in messages. */
+	static final Map<String, Map<String, String>> DATES = Map.of(
+		"grants", Map.of("appliedDate", "Applied date"), "seedMoney", Map.of("appliedDate", "Applied date"),
+		"fdps", Map.of("fromDate", "From date", "toDate", "To date"), "conferences", Map.of("fromDate", "From date", "toDate", "To date"),
+		"awards", Map.of("awardDate", "Date received"), "ipr", Map.of("filingDate", "Filing date", "grantDate", "Grant / registration date"),
+		"students", Map.of("fromDate", "Start date", "toDate", "End date"), "industry", Map.of("fromDate", "Start date", "toDate", "End date"));
+	/** The money fields of each kind: 0 up to ₹1,000 crore. */
+	static final Map<String, Map<String, String>> AMOUNTS = Map.of(
+		"grants", Map.of("appliedAmount", "Applied amount"), "conferences", Map.of("registrationFee", "Registration fee", "amountClaimed", "Amount claimed", "sponsorAmount", "Sponsorship amount"),
+		"awards", Map.of("prizeAmount", "Prize amount"), "industry", Map.of("amount", "Project value"));
+
+	/** A real calendar date written YYYY-MM-DD. */
+	static boolean realDate(String s) {
+		if (!s.matches("\\d{4}-\\d{2}-\\d{2}")) return false;
+		try { LocalDate.parse(s); return true; } catch (java.time.DateTimeException e) { return false; }
+	}
+
+	/** Whole days from one date to another, counting both (1 for a one-day event). */
+	static long daysInclusive(String from, String to) { return java.time.temporal.ChronoUnit.DAYS.between(LocalDate.parse(from), LocalDate.parse(to)) + 1; }
+
+	/** The bounds every kind shares: text length, real dates from 1950, and money from 0 to ₹1,000 crore. */
+	static void bounds(String kind, Map<String, Object> r) {
+		for (var e : r.entrySet()) if (e.getValue() instanceof String v && v.length() > MAX_TEXT) throw invalid("Keep each field under " + indian(MAX_TEXT) + " characters.");
+		for (var e : DATES.getOrDefault(kind, Map.of()).entrySet()) {
+			String v = Json.str(r.get(e.getKey()));
+			if (!v.isEmpty() && (!realDate(v) || v.compareTo(EARLIEST_YEAR + "-01-01") < 0)) throw invalid(e.getValue() + " must be a real date, from " + EARLIEST_YEAR + " onwards.");
+		}
+		for (var e : AMOUNTS.getOrDefault(kind, Map.of()).entrySet()) {
+			double v = Json.dbl(r.get(e.getKey()));
+			if (v < 0) throw invalid(e.getValue() + " cannot be negative.");
+			if (v > MAX_AMOUNT) throw invalid(e.getValue() + " is too large: the most is ₹1,000 crore.");
+		}
+	}
 	static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
 	/** Field name to type, per kind (SPECS in domain.ts). Workflow fields are never taken from input. */
@@ -59,8 +109,10 @@ public class Records {
 		"grants", spec("unit:s grantType:s utn:s title:s description:s callTitle:s callSource:s source:s agency:s agencyComment:s appliedDate:s appliedAmount:n durationMonths:n erfRelated:b matchingGrant:b contactNumber:s investigators:investigators enclosures:strings otherRemarks:s attachments:files"),
 		"seedMoney", spec("appliedDate:s category:s title:s abstract:s requestedAmount:n investigators:investigators attachments:files"),
 		"fdps", spec("role:s programmeType:s title:s organiser:s sponsoredBy:s mode:s level:s fromDate:s toDate:s hours:n outcome:s certificateName:s attachments:files"),
-		"conferences", spec("participation:s conferenceName:s paperTitle:s organiser:s venue:s country:s level:s mode:s fromDate:s toDate:s proceedingsIndexed:s funding:s registrationFee:n amountClaimed:n award:s certificateName:s attachments:files"),
-		"awards", spec("category:s title:s awardedBy:s level:s awardDate:s citation:s prizeAmount:n certificateName:s attachments:files"),
+		"conferences", spec("participation:s conferenceName:s paperTitle:s organiser:s venue:s country:s level:s mode:s fromDate:s toDate:s proceedingsIndexed:s funding:s registrationFee:n amountClaimed:n award:s certificateName:s organisingRole:s sponsoredBy:s sponsorAmount:n participants:n papersPresented:n reportName:s attachments:files"),
+		"awards", spec("category:s title:s awardedBy:s level:s awardDate:s citation:s prizeAmount:n certificateName:s photos:strings attachments:files"),
+		"students", spec("studentName:s enrolmentNumber:s degree:s programme:s collaborationType:s role:s title:s fromDate:s toDate:s workStatus:s outcome:s linkedRecords:s documentName:s attachments:files"),
+		"industry", spec("company:s sector:s projectType:s title:s description:s role:s amount:n fromDate:s toDate:s workStatus:s contactPerson:s outcome:s agreementName:s attachments:files"),
 		"ipr", spec("ipType:s ipTypeOther:s title:s description:s stage:s applicationNumber:s filingDate:s grantDate:s office:s owner:s ownerOther:s funding:s licensed:b licensee:s coOwners:s documentName:s agreementName:s declared:b attachments:files"));
 
 	private static Map<String, String> spec(String s) {
@@ -339,6 +391,14 @@ public class Records {
 		if (!GRANT_OUTCOMES.contains(outcome)) throw invalid("Unknown outcome.");
 		double sanctioned = Json.dbl(patch.get("sanctionedAmount")), received = Json.dbl(patch.get("receivedAmount"));
 		if (received > sanctioned) throw invalid("Received amount cannot exceed the sanctioned amount.");
+		String sanctionDate = Json.str(patch.get("sanctionDate"), 10);
+		if ((outcome.equals("Ongoing") || outcome.equals("Completed")) && (sanctionDate.isEmpty() || sanctioned <= 0)) throw invalid("Enter the sanction date and the sanctioned amount.");
+		if (sanctionDate.compareTo(today()) > 0) throw invalid("The sanction date cannot be in the future.");
+		if (sanctioned < 0 || received < 0) throw invalid("Amounts cannot be negative.");
+		if (sanctioned > MAX_AMOUNT) throw invalid("The sanctioned amount is too large: the most is ₹1,000 crore.");
+		if (!sanctionDate.isEmpty() && (!realDate(sanctionDate) || sanctionDate.compareTo(EARLIEST_YEAR + "-01-01") < 0)) throw invalid("The sanction date must be a real date, from " + EARLIEST_YEAR + " onwards.");
+		String applied = Json.str(g.get("appliedDate"));
+		if (!sanctionDate.isEmpty() && !applied.isEmpty() && sanctionDate.compareTo(applied) < 0) throw invalid("The sanction date cannot be before the date the grant was applied for.");
 		Map<String, Object> data = Json.map(db.sql("SELECT data::text FROM record WHERE id = :id").param("id", id).query(String.class).single());
 		data.put("outcome", outcome);
 		data.put("sanctionDate", Json.str(patch.get("sanctionDate"), 10));
@@ -395,9 +455,21 @@ public class Records {
 		if (empty) throw invalid(label + " is required.");
 	}
 
+	/** Start, end and status of work that runs over time (student collaborations, industry projects). */
+	private static void period(Map<String, Object> r, String today) {
+		if (!WORK_STATUS.contains(r.get("workStatus"))) throw invalid("Choose the status: Ongoing or Completed.");
+		need(r.get("fromDate"), "Start date");
+		String from = Json.str(r.get("fromDate")), to = Json.str(r.get("toDate"));
+		if (from.compareTo(today) > 0) throw invalid("The start date cannot be in the future.");
+		if ("Completed".equals(r.get("workStatus")) && to.isEmpty()) throw invalid("Enter the end date of completed work.");
+		if (!to.isEmpty() && to.compareTo(from) < 0) throw invalid("The end date cannot be before the start date.");
+		if ("Completed".equals(r.get("workStatus")) && to.compareTo(today) > 0) throw invalid("Completed work cannot end in the future.");
+	}
+
 	void validate(String kind, Map<String, Object> r, boolean submit) {
 		String today = today(), owner = (String) r.get("facultyId");
 		Map<String, Object> limits = Json.obj(settings.get().get("limits"));
+		bounds(kind, r);
 		switch (kind) {
 			case "publications" -> {
 				if (!PUB_TYPES.contains(r.get("entryType"))) throw invalid("Choose an entry type.");
@@ -406,6 +478,14 @@ public class Records {
 				long year = Json.num(r.get("year")).longValue();
 				if (year > LocalDate.now(INDIA).getYear() || year < 1950) throw invalid("Enter a valid publication year.");
 				if (Json.arr(r.get("authors")).stream().noneMatch(x -> owner.equals(Json.obj(x).get("code")))) throw invalid("You must be listed as one of the authors.");
+				if (Json.arr(r.get("authors")).stream().anyMatch(x -> Json.str(Json.obj(x).get("name")).isBlank())) throw invalid("Every author needs a name.");
+				if ("Journal Article".equals(r.get("entryType"))) {
+					need(Json.str(r.get("doi")).trim(), "DOI / Webpage link");
+					String issn = Json.str(r.get("issn")).trim();
+					if (!issn.isEmpty() && !issn.matches("\\d{7}[\\dXx]")) throw invalid("ISSN must be 8 characters without hyphen or space.");
+				}
+				double impact = Json.dbl(r.get("impactFactor"));
+				if (impact < 0 || impact > MAX_IMPACT_FACTOR) throw invalid("Impact factor must be between 0 and " + (int) MAX_IMPACT_FACTOR + ".");
 				if (!Json.str(r.get("doi")).trim().matches("(?i)(|10\\..*|https?://.*)")) throw invalid("Enter a DOI (10.…) or a link that starts with https://."); // no other schemes: the link is rendered as an href
 				String doi = Json.str(r.get("doi")).trim().toLowerCase();
 				if (!doi.isEmpty()) db.sql("SELECT id FROM record WHERE kind = 'publications' AND id <> :id AND lower(trim(data->>'doi')) = :d").param("id", r.get("id")).param("d", doi).query(String.class).optional()
@@ -414,12 +494,25 @@ public class Records {
 			}
 			case "grants", "seedMoney" -> {
 				need(r.get("title"), "Title");
-				if (kind.equals("grants")) { need(r.get("agency"), "Grant agency"); if (Json.dbl(r.get("appliedAmount")) <= 0) throw invalid("Enter the applied amount."); }
+				if (kind.equals("grants")) {
+					need(r.get("unit"), "Grant unit");
+					need(r.get("grantType"), "Grant type");
+					need(r.get("agency"), "Grant agency");
+					need(r.get("appliedDate"), "Grant applied date");
+					if (Json.dbl(r.get("appliedAmount")) <= 0) throw invalid("Enter the applied amount.");
+					double months = Json.dbl(r.get("durationMonths"));
+					if (months < 1 || months > MAX_DURATION_MONTHS || months != Math.rint(months)) throw invalid("Enter the duration in whole months, from 1 to " + MAX_DURATION_MONTHS + ".");
+					if (!Profiles.validPhone(Json.str(r.get("contactNumber")))) throw invalid("Enter a valid phone number.");
+					if (submit && Json.arr(r.get("enclosures")).isEmpty()) throw invalid("Attach at least the proposal document before submitting.");
+				} else need(r.get("abstract"), "Abstract");
+				if (Json.str(r.get("appliedDate")).compareTo(today) > 0) throw invalid("Applied date cannot be in the future.");
 				double max = Json.dbl(limits.getOrDefault("seedMoneyMax", 500000L));
 				if (kind.equals("seedMoney") && (Json.dbl(r.get("requestedAmount")) <= 0 || Json.dbl(r.get("requestedAmount")) > max)) throw invalid("Requested amount must be between ₹1 and ₹" + indian((long) max) + ".");
 				List<Object> inv = Json.arr(r.get("investigators"));
 				if (inv.stream().noneMatch(x -> owner.equals(Json.obj(x).get("code")))) throw invalid("You must be one of the investigators.");
+				if (inv.stream().anyMatch(x -> Json.dbl(Json.obj(x).get("sharePct")) < 0 || Json.dbl(Json.obj(x).get("sharePct")) > 100)) throw invalid("Each investigator's share must be between 0% and 100%.");
 				if (Math.abs(inv.stream().mapToDouble(x -> Json.dbl(Json.obj(x).get("sharePct"))).sum() - 100) > 1e-9) throw invalid("Investigator shares must add up to 100%.");
+				if (inv.stream().anyMatch(x -> Json.str(Json.obj(x).get("name")).isBlank())) throw invalid("Every investigator needs a name.");
 				if (inv.stream().filter(x -> "PI".equals(Json.obj(x).get("role"))).count() != 1) throw invalid("There must be exactly one PI.");
 			}
 			case "fdps", "conferences" -> {
@@ -428,6 +521,32 @@ public class Records {
 				need(r.get("toDate"), "To date");
 				if (Json.str(r.get("toDate")).compareTo(Json.str(r.get("fromDate"))) < 0) throw invalid("To date must be on or after the from date.");
 				if (Json.str(r.get("toDate")).compareTo(today) > 0) throw invalid("Enter it after it has taken place.");
+				long days = daysInclusive(Json.str(r.get("fromDate")), Json.str(r.get("toDate")));
+				if (kind.equals("fdps")) {
+					need(r.get("organiser"), "Organising institution");
+					if (days > MAX_FDP_DAYS) throw invalid("A programme can last at most a year. Check the dates.");
+					double hours = Json.dbl(r.get("hours"));
+					if (hours <= 0) throw invalid("Enter the duration in hours.");
+					if (hours > days * MAX_HOURS_PER_DAY) throw invalid("More than " + MAX_HOURS_PER_DAY + " hours per day. Check the hours and dates.");
+					if (submit && Json.str(r.get("certificateName")).isEmpty()) throw invalid("Upload the certificate before submitting.");
+				} else {
+					need(r.get("venue"), "Venue");
+					if (days > MAX_CONFERENCE_DAYS) throw invalid("A conference can last at most " + MAX_CONFERENCE_DAYS + " days. Check the dates.");
+					if (Json.dbl(r.get("participants")) > MAX_COUNT || Json.dbl(r.get("papersPresented")) > MAX_COUNT) throw invalid("The number of participants or papers is too large. Check the numbers.");
+					if (CONDUCTED.equals(r.get("participation"))) {
+						if (submit && Json.str(r.get("reportName")).isEmpty()) throw invalid("Upload the brochure or event report before submitting.");
+					} else {
+						String part = Json.str(r.get("participation"));
+						if (part.contains("Presented") || part.contains("Invited")) need(Json.str(r.get("paperTitle")).trim(), "Paper / talk title");
+						if (!"Institution".equals(r.get("funding")) && Json.dbl(r.get("amountClaimed")) > 0) throw invalid("Only institution-funded participation can claim an amount.");
+						if (submit && Json.str(r.get("certificateName")).isEmpty()) throw invalid("Upload the participation certificate before submitting.");
+					}
+				}
+				if (kind.equals("conferences") && CONDUCTED.equals(r.get("participation"))) { // a conference the faculty member conducted
+					if (!CONDUCT_ROLES.contains(r.get("organisingRole"))) throw invalid("Choose your role in conducting the conference.");
+					if (Json.dbl(r.get("participants")) < 1) throw invalid("Enter the number of participants.");
+					if (Json.dbl(r.get("sponsorAmount")) < 0 || Json.dbl(r.get("papersPresented")) < 0) throw invalid("Numbers cannot be negative.");
+				}
 			}
 			case "awards" -> {
 				if (!AWARD_CATEGORIES.contains(r.get("category"))) throw invalid("Choose a category.");
@@ -437,6 +556,10 @@ public class Records {
 				if (!LEVELS.contains(r.get("level"))) throw invalid("Choose a level.");
 				if (Json.str(r.get("awardDate")).compareTo(today) > 0) throw invalid("Enter an honour after it has been received.");
 				if (Json.dbl(r.get("prizeAmount")) < 0) throw invalid("Prize amount cannot be negative.");
+				if (submit && Json.str(r.get("certificateName")).isEmpty()) throw invalid("Upload the certificate or letter before submitting.");
+				List<Object> photos = Json.arr(r.get("photos"));
+				if (photos.size() > AWARD_PHOTOS_MAX) throw invalid("Add at most " + AWARD_PHOTOS_MAX + " photos.");
+				if (photos.stream().anyMatch(n -> !Json.str(n).trim().toLowerCase().matches(".+\\.(jpe?g|png|webp)"))) throw invalid("Photos must be JPEG, PNG or WebP images.");
 			}
 			case "ipr" -> {
 				if (!IP_TYPES.contains(r.get("ipType"))) throw invalid("Choose the type of IP.");
@@ -460,6 +583,23 @@ public class Records {
 					.query(String.class).optional().ifPresent(dup -> { throw invalid("This application / registration number is already entered as " + dup + "."); });
 				if (submit && Json.str(r.get("documentName")).isEmpty()) throw invalid("Attach the filing receipt or registration certificate before submitting.");
 				if (submit && !Json.bool(r.get("declared"))) throw invalid("Confirm the declaration before submitting.");
+			}
+			case "students" -> {
+				need(r.get("studentName"), "Student name");
+				if (!STUDENT_DEGREES.contains(r.get("degree"))) throw invalid("Choose the student's degree.");
+				if (!STUDENT_COLLAB_TYPES.contains(r.get("collaborationType"))) throw invalid("Choose the kind of collaboration.");
+				if (!STUDENT_ROLES.contains(r.get("role"))) throw invalid("Choose your role.");
+				need(r.get("title"), "Project / thesis title");
+				period(r, today);
+			}
+			case "industry" -> {
+				need(r.get("company"), "Company / organisation");
+				if (!INDUSTRY_PROJECT_TYPES.contains(r.get("projectType"))) throw invalid("Choose the type of project.");
+				need(r.get("title"), "Project title");
+				if (!INDUSTRY_ROLES.contains(r.get("role"))) throw invalid("Choose your role.");
+				if (Json.dbl(r.get("amount")) < 0) throw invalid("Project value cannot be negative.");
+				period(r, today);
+				if (submit && Json.str(r.get("agreementName")).isEmpty()) throw invalid("Attach the MoU, work order or agreement before submitting.");
 			}
 			default -> throw new RuleException(HttpStatus.NOT_FOUND, "Entry type not found.");
 		}

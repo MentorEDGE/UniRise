@@ -76,7 +76,7 @@ class InstitutionApiTest {
 	@SuppressWarnings("unchecked")
 	static List<Map<String, Object>> list(Map<String, Object> d, String k) { return (List<Map<String, Object>>) d.get(k); }
 
-	static final List<String> KINDS = List.of("publications", "grants", "seedMoney", "fdps", "conferences", "awards", "ipr");
+	static final List<String> KINDS = List.of("publications", "grants", "seedMoney", "fdps", "conferences", "awards", "ipr", "students", "industry");
 
 	static String fdp(String title) {
 		return "{\"record\":{\"role\":\"Attended\",\"programmeType\":\"FDP\",\"title\":\"" + title + "\",\"organiser\":\"NPTEL\",\"mode\":\"Online\",\"level\":\"National\",\"fromDate\":\"2026-07-01\",\"toDate\":\"2026-07-02\",\"hours\":12,\"certificateName\":\"c.pdf\"},\"submit\":true}";
@@ -169,13 +169,13 @@ class InstitutionApiTest {
 		assertEquals(400, api.call("POST", "/api/records/ipr", fac, ip.replace(",\"declared\":true", "")).statusCode());
 		assertEquals(200, api.call("POST", "/api/records/ipr", fac, ip).statusCode());
 		assertEquals(400, api.call("POST", "/api/records/ipr", fac, ip).statusCode());                                    // same application number
-		String grant = "{\"record\":{\"title\":\"G\",\"agency\":\"DST\",\"appliedAmount\":100000,\"appliedDate\":\"2026-08-01\",\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1001\",\"name\":\"A\",\"role\":\"PI\",\"sharePct\":60}]},\"submit\":true}";
+		String grant = "{\"record\":{\"unit\":\"Indian Grant\",\"grantType\":\"Research Project\",\"enclosures\":[\"proposal.pdf\"],\"title\":\"G\",\"agency\":\"DST\",\"appliedAmount\":100000,\"appliedDate\":\"2026-08-01\",\"durationMonths\":12,\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1001\",\"name\":\"A\",\"role\":\"PI\",\"sharePct\":60}]},\"submit\":true}";
 		assertEquals(400, api.call("POST", "/api/records/grants", fac, grant).statusCode());                              // shares must add up to 100%
 		String gid = field(api.call("POST", "/api/records/grants", fac, grant.replace("60}", "100}")).body(), "result");
-		assertEquals(400, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Sanctioned\",\"sanctionedAmount\":1,\"receivedAmount\":0}").statusCode()); // not approved yet
+		assertEquals(400, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Ongoing\",\"sanctionedAmount\":1,\"receivedAmount\":0}").statusCode()); // not approved yet
 		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
-		assertEquals(400, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Sanctioned\",\"sanctionedAmount\":10,\"receivedAmount\":20}").statusCode());
-		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Sanctioned\",\"sanctionDate\":\"2026-09-01\",\"sanctionedAmount\":90000,\"receivedAmount\":40000}").statusCode());
+		assertEquals(400, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Ongoing\",\"sanctionedAmount\":10,\"receivedAmount\":20}").statusCode());
+		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Ongoing\",\"sanctionDate\":\"2026-09-01\",\"sanctionedAmount\":90000,\"receivedAmount\":40000}").statusCode());
 		assertTrue(api.call("GET", "/api/data", director(), null).body().contains("\"sanctionedAmount\":90000"));
 		// drafts can be deleted by their owner only
 		String draft = field(api.call("POST", "/api/records/fdps", fac, fdp("Draft to delete").replace("\"submit\":true", "\"submit\":false")).body(), "result");
@@ -263,7 +263,7 @@ class InstitutionApiTest {
 		assertEquals(true, limits.get("pdfRequired"), "full text required by default");
 		settings.put("seedMoneyWindowOpen", true);
 		String seed = "{\"record\":{\"title\":\"S\",\"abstract\":\"A\",\"category\":\"Faculty\",\"requestedAmount\":600000,\"appliedDate\":\"2026-12-01\",\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1002\",\"name\":\"B\",\"role\":\"PI\",\"sharePct\":100}]},\"submit\":true}";
-		String paper = "{\"record\":{\"entryType\":\"Journal Article\",\"title\":\"No full text\",\"venue\":\"J\",\"year\":2025,\"authors\":[{\"kind\":\"Faculty\",\"code\":\"EMP1002\",\"name\":\"B\"}]},\"submit\":true}";
+		String paper = "{\"record\":{\"entryType\":\"Journal Article\",\"title\":\"No full text\",\"venue\":\"J\",\"year\":2025,\"doi\":\"10.5555/no-full-text\",\"authors\":[{\"kind\":\"Faculty\",\"code\":\"EMP1002\",\"name\":\"B\"}]},\"submit\":true}";
 		assertEquals(200, api.call("PUT", "/api/settings", office, JSON.writeValueAsString(settings)).statusCode());
 		String tooMuch = api.call("POST", "/api/records/seedMoney", b, seed).body();
 		assertTrue(tooMuch.contains("between ₹1 and ₹5,00,000"), tooMuch);
@@ -399,6 +399,85 @@ class InstitutionApiTest {
 		assertEquals(200, api.call("POST", "/api/office/approvals/awards/" + id + "/start", office, null).statusCode());
 		assertEquals(200, api.call("POST", "/api/office/approvals/awards/" + id + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
 		assertTrue(list(data(dean), "awards").stream().anyMatch(r -> id.equals(r.get("id")) && "Ported award".equals(r.get("title"))));
+	}
+
+	@Test
+	void grantStatusNeedsTheSanctionForOngoingAndCompleted() throws Exception {
+		setup();
+		Caller fac = faculty("d"), office = office();
+		String grant = "{\"record\":{\"unit\":\"Indian Grant\",\"grantType\":\"Research Project\",\"enclosures\":[\"proposal.pdf\"],\"title\":\"Status test\",\"agency\":\"DST\",\"appliedAmount\":100000,\"appliedDate\":\"2026-08-01\",\"durationMonths\":24,\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1004\",\"name\":\"D\",\"role\":\"PI\",\"sharePct\":100}]},\"submit\":true}";
+		String gid = field(api.call("POST", "/api/records/grants", fac, grant).body(), "result");
+		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
+		String path = "/api/office/approvals/grants/" + gid + "/outcome";
+		assertEquals(400, api.call("POST", path, office, "{\"outcome\":\"Sanctioned\",\"sanctionDate\":\"2026-09-01\",\"sanctionedAmount\":90000}").statusCode());   // the old word is gone
+		assertEquals(400, api.call("POST", path, office, "{\"outcome\":\"Ongoing\",\"sanctionedAmount\":90000}").statusCode());                                       // no sanction date
+		assertEquals(400, api.call("POST", path, office, "{\"outcome\":\"Completed\",\"sanctionDate\":\"2026-09-01\",\"sanctionedAmount\":0}").statusCode());      // no amount
+		assertEquals(400, api.call("POST", path, office, "{\"outcome\":\"Ongoing\",\"sanctionDate\":\"2099-01-01\",\"sanctionedAmount\":90000}").statusCode());    // in the future
+		assertEquals(200, api.call("POST", path, office, "{\"outcome\":\"Ongoing\",\"sanctionDate\":\"2026-09-01\",\"sanctionedAmount\":90000,\"receivedAmount\":30000}").statusCode());
+		assertEquals(200, api.call("POST", path, office, "{\"outcome\":\"Not Sanctioned\"}").statusCode());                                                          // no sanction needed
+	}
+
+	@Test
+	void studentCollaborationsAndIndustryProjectsGoThroughApproval() throws Exception {
+		setup();
+		Caller fac = faculty("c"), office = office(), dean = director();
+		String stu = "{\"record\":{\"studentName\":\"A Student\",\"degree\":\"PhD\",\"programme\":\"PhD, Physics\",\"collaborationType\":\"Thesis / Dissertation\",\"role\":\"Supervisor\","
+			+ "\"title\":\"A thesis\",\"fromDate\":\"2024-07-01\",\"workStatus\":\"Ongoing\"},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/students", fac, stu.replace("\"PhD\",\"programme", "\"BSc\",\"programme")).statusCode());          // unknown degree
+		assertEquals(400, api.call("POST", "/api/records/students", fac, stu.replace("\"Ongoing\"", "\"Completed\"")).statusCode());                         // completed needs an end date
+		assertEquals(400, api.call("POST", "/api/records/students", fac, stu.replace("2024-07-01", "2099-07-01")).statusCode());                                // starts in the future
+		String sid = field(api.call("POST", "/api/records/students", fac, stu).body(), "result");
+		assertTrue(sid.startsWith("STU"), sid);
+		String ind = "{\"record\":{\"company\":\"Acme Pvt Ltd\",\"projectType\":\"Consultancy\",\"title\":\"Process study\",\"role\":\"Consultant\",\"amount\":250000,"
+			+ "\"fromDate\":\"2026-01-10\",\"toDate\":\"2026-06-30\",\"workStatus\":\"Completed\",\"agreementName\":\"mou.pdf\"},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/industry", fac, ind.replace(",\"agreementName\":\"mou.pdf\"", "")).statusCode());                   // agreement needed to submit
+		assertEquals(200, api.call("POST", "/api/records/industry", fac, ind.replace(",\"agreementName\":\"mou.pdf\"", "").replace("\"submit\":true", "\"submit\":false")).statusCode()); // fine as a draft
+		assertEquals(400, api.call("POST", "/api/records/industry", fac, ind.replace("\"Consultant\"", "\"Owner\"")).statusCode());
+		assertEquals(400, api.call("POST", "/api/records/industry", fac, ind.replace("2026-06-30", "2025-01-01")).statusCode());                                // ends before it starts
+		String iid = field(api.call("POST", "/api/records/industry", fac, ind).body(), "result");
+		assertTrue(iid.startsWith("IND"), iid);
+		assertFalse(api.call("GET", "/api/data", dean, null).body().contains(iid));
+		assertEquals(403, api.call("POST", "/api/office/approvals/industry/" + iid + "/review", fac, "{\"decision\":\"Approved\"}").statusCode());
+		for (String[] k : new String[][] { { "students", sid }, { "industry", iid } })
+			assertEquals(200, api.call("POST", "/api/office/approvals/" + k[0] + "/" + k[1] + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
+		var d = data(dean);
+		assertTrue(list(d, "students").stream().anyMatch(r -> sid.equals(r.get("id"))) && list(d, "industry").stream().anyMatch(r -> iid.equals(r.get("id"))));
+		assertEquals(403, api.call("POST", "/api/records/industry", dean, ind).statusCode());
+	}
+
+	@Test
+	void awardPhotosAndConductedConferencesAreChecked() throws Exception {
+		setup();
+		Caller fac = faculty("a");
+		String award = "{\"record\":{\"category\":\"Award\",\"title\":\"Photo award\",\"awardedBy\":\"IEEE\",\"level\":\"National\",\"awardDate\":\"2026-08-01\",\"certificateName\":\"a.pdf\",\"photos\":[\"stage.jpg\"]},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/awards", fac, award.replace("stage.jpg", "stage.pdf")).statusCode());                                   // photos are images
+		assertEquals(400, api.call("POST", "/api/records/awards", fac, award.replace("\"stage.jpg\"", "\"1.jpg\",\"2.jpg\",\"3.png\",\"4.png\",\"5.webp\",\"6.jpeg\"")).statusCode()); // at most five
+		String aid = field(api.call("POST", "/api/records/awards", fac, award).body(), "result");
+		assertTrue(api.call("GET", "/api/data", fac, null).body().contains("stage.jpg"), aid);
+		String conf = "{\"record\":{\"participation\":\"Organised\",\"conferenceName\":\"National Conference\",\"venue\":\"Mangaluru\",\"country\":\"India\",\"level\":\"National\",\"mode\":\"Offline\","
+			+ "\"fromDate\":\"2026-08-01\",\"toDate\":\"2026-08-02\",\"organisingRole\":\"Convener\",\"participants\":150,\"papersPresented\":40,\"reportName\":\"report.pdf\"},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/conferences", fac, conf.replace("\"Convener\"", "\"Chief guest\"")).statusCode());
+		assertEquals(400, api.call("POST", "/api/records/conferences", fac, conf.replace("\"participants\":150", "\"participants\":0")).statusCode());
+		assertTrue(field(api.call("POST", "/api/records/conferences", fac, conf).body(), "result").startsWith("CNF"));
+	}
+
+	@Test
+	void fieldLimitsAreCheckedOnTheServer() throws Exception { // 2026-12-08: the same bounds as the website's forms
+		setup();
+		Caller fac = faculty("a");
+		String fdp = "{\"record\":{\"role\":\"Attended\",\"programmeType\":\"FDP\",\"title\":\"Limits FDP\",\"organiser\":\"NPTEL\",\"mode\":\"Online\",\"level\":\"National\","
+			+ "\"fromDate\":\"2026-08-01\",\"toDate\":\"2026-08-05\",\"hours\":30,\"certificateName\":\"c.pdf\"},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/fdps", fac, fdp.replace("2026-08-01", "1949-08-01")).statusCode());   // from 1950
+		assertEquals(400, api.call("POST", "/api/records/fdps", fac, fdp.replace("2026-08-05", "2026-02-30")).statusCode());   // a real date
+		assertEquals(400, api.call("POST", "/api/records/fdps", fac, fdp.replace("\"hours\":30", "\"hours\":51")).statusCode()); // over 10 hours a day
+		assertEquals(400, api.call("POST", "/api/records/fdps", fac, fdp.replace("c.pdf", "")).statusCode());                // certificate to submit
+		assertTrue(field(api.call("POST", "/api/records/fdps", fac, fdp).body(), "result").startsWith("FDP"));
+		String award = "{\"record\":{\"category\":\"Award\",\"title\":\"Limits award\",\"awardedBy\":\"IEEE\",\"level\":\"National\",\"awardDate\":\"2026-08-01\",\"certificateName\":\"a.pdf\",\"prizeAmount\":20000000000},\"submit\":false}";
+		assertEquals(400, api.call("POST", "/api/records/awards", fac, award).statusCode());                                       // over ₹1,000 crore
+		String bio = "{\"biodata\":{\"dob\":\"2015-01-01\"},\"contact\":{\"email\":\"a@abc.edu.in\"},\"submit\":true}";
+		var r = api.call("POST", "/api/profile-changes", fac, bio);
+		assertEquals(400, r.statusCode(), r.body());
+		assertTrue(r.body().contains("between 25 and 80"), r.body());
 	}
 
 	@Test

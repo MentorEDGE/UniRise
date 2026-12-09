@@ -7,6 +7,11 @@
 #
 # For the AWS dev API, the key is in Secrets Manager (unirise/dev/admin-key); see the README. Run it once: an institution
 # that already exists, or already has records, is refused by the API and left as it is.
+#
+# TOP_UP=1 brings institutions loaded earlier up to date with sample data for newer features (student collaborations,
+# industry projects, award photos, conducted conferences, completed grants) without changing anything already there:
+#
+#   TOP_UP=1 RMS_ADMIN_KEY=... scripts/load-demo.sh <api address>
 set -euo pipefail
 api="${1:?usage: RMS_ADMIN_KEY=... scripts/load-demo.sh <api address>}"
 : "${RMS_ADMIN_KEY:?set RMS_ADMIN_KEY to the platform operator key}"
@@ -24,6 +29,16 @@ for inst in json.load(open(os.path.join(work, "all.json"))):
     json.dump({"slug": inst["slug"], "name": inst["name"]}, open(os.path.join(work, inst["slug"] + "-tenant.json"), "w"))
     json.dump({"db": inst["db"], "accounts": inst["accounts"]}, open(os.path.join(work, inst["slug"] + "-data.json"), "w"))
 PY
+
+if [ -n "${TOP_UP:-}" ]; then
+  for f in "$work"/*-data.json; do
+    slug="$(basename "$f" -data.json)"
+    echo "$slug: adding sample data for newer features..."
+    curl -s -X POST "$api/api/platform/tenants/$slug/demo-data/top-up" -H "X-Admin-Key: $RMS_ADMIN_KEY" -H 'Content-Type: application/json' --data-binary @"$f"
+    echo
+  done
+  exit 0
+fi
 
 for f in "$work"/*-tenant.json; do
   slug="$(basename "$f" -tenant.json)"

@@ -23,7 +23,7 @@ public class InstitutionSettings {
 		"awardInternational", 6L, "awardNational", 4L, "awardOther", 2L,
 		"patentGranted", 10L, "patentFiled", 4L, "design", 3L, "copyright", 3L, "trademark", 2L, "ipOther", 2L);
 	/** Every record kind is on by default; an institution may turn one off (G28). */
-	static final Map<String, Object> DEFAULT_FEATURES = Json.of("publications", true, "grants", true, "seedMoney", true, "fdps", true, "conferences", true, "awards", true, "ipr", true);
+	static final Map<String, Object> DEFAULT_FEATURES = Json.of("publications", true, "grants", true, "seedMoney", true, "fdps", true, "conferences", true, "awards", true, "ipr", true, "students", true, "industry", true);
 
 	private final JdbcClient db;
 	private final OrgTree tree;

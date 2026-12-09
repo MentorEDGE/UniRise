@@ -2705,3 +2705,27 @@ fieldset { min-width: 0; }                       /* a fieldset otherwise grows t
 .sso-or { display: flex; align-items: center; gap: 10px; margin: 0; color: var(--muted-fg); font-size: 13px; }
 .sso-or::before, .sso-or::after { content: ''; flex: 1; height: 1px; background: var(--border); }
 .sso-btn { width: 100%; justify-content: center; }
+
+/* Grant progress (2026-12-07): time through a multi-year grant and funds received */
+.gp { display: grid; gap: 6px; max-width: 520px; }
+.gp-row { display: grid; grid-template-columns: 150px 1fr 110px; align-items: center; gap: 10px; }
+.gp-label b { font-weight: 600; }
+.gp-num { font-variant-numeric: tabular-nums; color: var(--muted-fg); font-size: 13px; text-align: right; }
+.gp-compact { display: inline-flex; align-items: center; gap: 6px; min-width: 110px; }
+.gp-compact .bar-track { flex: 1; }
+.gp-compact small { font-variant-numeric: tabular-nums; color: var(--muted-fg); }
+@media (max-width: 600px) { .gp-row { grid-template-columns: 1fr; gap: 3px; } .gp-num { text-align: left; } }
+
+/* Award photos (2026-12-07): thumbnails beside the certificate */
+.photo-set { border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px 14px; margin-top: 14px; }
+.photo-set legend { font-weight: 600; font-size: 14.5px; padding: 0 6px; }
+.photo-strip { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 12px; }
+.photo-strip li { display: grid; gap: 4px; width: 120px; justify-items: start; }
+.photo-strip small { max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-fg); }
+.photo-thumb { width: 120px; height: 90px; border-radius: 10px; overflow: hidden; border: 1px solid var(--line); padding: 0; background: var(--secondary); cursor: zoom-in; display: grid; place-items: center; }
+.photo-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photo-thumb.placeholder { cursor: default; font-size: 28px; opacity: .8; }
+.photo-view { position: fixed; inset: 0; z-index: 1000; background: rgb(0 0 0 / .8); display: grid; place-items: center; gap: 12px; padding: 24px; align-content: center; }
+.photo-view img { max-width: min(92vw, 1100px); max-height: 80vh; border-radius: 10px; box-shadow: 0 10px 40px rgb(0 0 0 / .5); }
+.gp-cell { display: grid; gap: 4px; min-width: 96px; }
+.gp-cell .gp-compact { min-width: 0; }

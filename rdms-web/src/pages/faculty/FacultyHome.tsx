@@ -9,7 +9,7 @@ import { ENTITY_LABEL, kindOn } from '../../lib/types';
 import { RecordDetail } from '../shared/RecordDetail';
 import { Tile } from '../mgmt/Analytics';
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 
 export function FacultyHome() {
   const { db, user } = useStore();
@@ -39,6 +39,8 @@ export function FacultyHome() {
             {on('conferences') && <Link className="btn sm" to="/conferences/entry">+ Conference</Link>}
             {on('awards') && <Link className="btn sm" to="/awards/entry">+ Honour / Award</Link>}
             {on('ipr') && <Link className="btn sm" to="/ipr/entry">+ Intellectual Property</Link>}
+            {on('students') && <Link className="btn sm" to="/students/entry">+ Student Collaboration</Link>}
+            {on('industry') && <Link className="btn sm" to="/industry/entry">+ Industry Project</Link>}
             {on('seedMoney') && db.settings.seedMoneyWindowOpen && <Link className="btn sm" to="/seed-money/entry">+ Seed Money</Link>}
           </div>
         </div>

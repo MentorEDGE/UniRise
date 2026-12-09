@@ -4,7 +4,7 @@ import { hasSchools, schoolOf } from '../../lib/org';
 import { ENTITY_LABEL, OPTION_LISTS, SEED_MONEY_MAX_LIMIT, kindOn, limitsOf, listOf } from '../../lib/types';
 import type { AnyRecord, CustomField, EntityKind, ListKey } from '../../lib/types';
 
-const RECORD_KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const RECORD_KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 import { DEFAULT_WEIGHTS } from '../../lib/seed';
 import { REPORT_GROUP_TITLE, REPORTS } from '../../lib/reports';
 import { addNotice, deleteNotice, mailSender, saveSettings, useStore } from '../../lib/store';

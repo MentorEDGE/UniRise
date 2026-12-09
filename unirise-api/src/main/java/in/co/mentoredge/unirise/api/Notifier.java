@@ -17,7 +17,7 @@ import org.springframework.stereotype.Component;
 public class Notifier {
 	private static final Logger log = LoggerFactory.getLogger(Notifier.class);
 	static final Map<String, String> LABEL = Map.of("publications", "Publication", "grants", "Grant", "seedMoney", "Seed money proposal", "fdps", "FDP",
-		"conferences", "Conference", "awards", "Honour / award", "ipr", "Intellectual property", "profiles", "Profile update");
+		"conferences", "Conference", "awards", "Honour / award", "ipr", "Intellectual property", "students", "Student collaboration", "industry", "Industry project", "profiles", "Profile update");
 	private final JdbcClient db;
 
 	public Notifier(@Qualifier("tenantJdbc") JdbcClient db) { this.db = db; }

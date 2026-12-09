@@ -43,6 +43,13 @@ public class PlatformController {
 		return demo.load(slug, body);
 	}
 
+	/** Adds sample data for features added since a sandbox institution was loaded; never overwrites what is there. */
+	@PostMapping("/tenants/{slug}/demo-data/top-up")
+	java.util.Map<String, Object> demoTopUp(@PathVariable String slug, @RequestBody java.util.Map<String, Object> body, jakarta.servlet.http.HttpServletRequest req) {
+		operatorOnly(req);
+		return demo.topUp(slug, body);
+	}
+
 	@PostMapping("/migrations")
 	List<Migrator.Result> migrateAll(jakarta.servlet.http.HttpServletRequest req) {
 		operatorOnly(req);

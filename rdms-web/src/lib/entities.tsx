@@ -1,10 +1,12 @@
 import type { ReactNode } from 'react';
 import type { Column } from '../components/ui';
 import { StatusBadge } from '../components/ui';
-import { dateOf, fmtDate, inr } from './analytics';
+import { dateOf, fmtDate, inr, isSanctioned } from './analytics';
+import { GrantProgressBar } from '../components/grantProgress';
+import { PhotoStrip } from '../components/photos';
 import { fileUrl } from './store';
-import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from './types';
-import { AWARD_CATEGORIES, IP_TYPES, ipTypeLabel, statusLabel } from './types';
+import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, Publication, SeedMoney, StudentCollaboration } from './types';
+import { AWARD_CATEGORIES, INDUSTRY_PROJECT_TYPES, IP_TYPES, ipTypeLabel, statusLabel, STUDENT_COLLAB_TYPES } from './types';
 
 export interface EntityConfig {
   kind: EntityKind;
@@ -62,7 +64,8 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
     columns: [
       { key: 'agency', label: 'Agency', value: (r) => (r as Grant).agency },
       { key: 'applied', label: 'Applied', value: (r) => (r as Grant).appliedAmount, render: (r) => inr((r as Grant).appliedAmount), num: true },
-      { key: 'outcome', label: 'Outcome', value: (r) => (r as Grant).outcome },
+      // Ongoing and Completed grants show how far through their term they are, under the status.
+      { key: 'outcome', label: 'Grant Status', value: (r) => (r as Grant).outcome, render: (r) => <span className="gp-cell">{(r as Grant).outcome}{isSanctioned(r as Grant) && <GrantProgressBar g={r as Grant} compact />}</span> },
       { key: 'sanctioned', label: 'Sanctioned', value: (r) => (r as Grant).sanctionedAmount, render: (r) => ((r as Grant).sanctionedAmount ? inr((r as Grant).sanctionedAmount) : '—'), num: true },
     ],
     details: (r) => {
@@ -72,7 +75,7 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
         ['Grant Call', `${g.callTitle || '—'} (${g.callSource || 'source not given'})`], ['Grant Source', g.source], ['Agency', g.agency],
         ['Agency Comment', g.agencyComment || '—'], ['Applied Date', fmtDate(g.appliedDate)], ['Applied Amount', inr(g.appliedAmount)],
         ['Duration', `${g.durationMonths} months`], ['ERF Related', yn(g.erfRelated)], ['Matching grant for capital items', yn(g.matchingGrant)],
-        ['Contact Number', g.contactNumber || '—'], ['Outcome', g.outcome], ['Sanction Date', fmtDate(g.sanctionDate) || '—'],
+        ['Contact Number', g.contactNumber || '—'], ['Grant Status', g.outcome], ...(g.outcome === 'Ongoing' || g.outcome === 'Completed' ? [['Progress', <GrantProgressBar g={g} />] as [string, ReactNode]] : []), ['Sanction Date', fmtDate(g.sanctionDate) || '—'],
         ['Sanctioned Amount', g.sanctionedAmount ? inr(g.sanctionedAmount) : '—'], ['Received Amount', g.receivedAmount ? inr(g.receivedAmount) : '—'],
         ['Investigators', people(g.investigators)], ['Enclosures', g.enclosures.length ? <>{g.enclosures.map((n, i) => <span key={i}>{i ? ', ' : ''}{file(g, 'enclosures', n)}</span>)}</> : '—'], ['Other remarks', g.otherRemarks || '—'],
       ];
@@ -114,8 +117,9 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
   },
   conferences: {
     kind: 'conferences', label: 'Conference', plural: 'Conferences', entryPath: '/conferences/entry', viewPath: '/conferences',
-    typeOf: (r) => (r as Conference).participation,
-    typeOptions: ['Paper Presented', 'Poster Presented', 'Invited Talk / Keynote', 'Session Chair', 'Attended', 'Organised'],
+    // A conference the faculty member organised reads "Conducted" (its stored participation value stays 'Organised').
+    typeOf: (r) => ((r as Conference).participation === 'Organised' ? 'Conducted' : (r as Conference).participation),
+    typeOptions: ['Paper Presented', 'Poster Presented', 'Invited Talk / Keynote', 'Session Chair', 'Attended', 'Conducted'],
     title: (r) => (r as Conference).conferenceName,
     columns: [
       { key: 'level', label: 'Level', value: (r) => (r as Conference).level },
@@ -125,6 +129,13 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
     ],
     details: (r) => {
       const c = r as Conference;
+      if (c.participation === 'Organised') {
+        return [['Participation', 'Conducted the conference'], ['Role', c.organisingRole || '—'], ['Conference', c.conferenceName], ['Organised by', c.organiser || '—'],
+          ['Venue', `${c.venue}, ${c.country}`], ['Level', c.level], ['Mode', c.mode], ['Dates', `${fmtDate(c.fromDate)} to ${fmtDate(c.toDate)}`],
+          ['Participants', c.participants || '—'], ['Papers presented', c.papersPresented || '—'], ['Proceedings indexed', c.proceedingsIndexed],
+          ['Sponsored by', c.sponsoredBy || '—'], ['Sponsorship received', c.sponsorAmount ? inr(c.sponsorAmount) : '—'],
+          ['Brochure / event report', file(c, 'reportName', c.reportName ?? '')]];
+      }
       return [['Participation', c.participation], ['Conference', c.conferenceName], ['Paper / Talk Title', c.paperTitle || '—'], ['Organiser', c.organiser],
         ['Venue', `${c.venue}, ${c.country}`], ['Level', c.level], ['Mode', c.mode], ['Dates', `${fmtDate(c.fromDate)} to ${fmtDate(c.toDate)}`],
         ['Proceedings indexed', c.proceedingsIndexed], ['Funding', c.funding], ['Registration Fee', inr(c.registrationFee)],
@@ -143,7 +154,7 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
     details: (r) => {
       const a = r as Honour;
       return [['Category', a.category], ['Honour / Award', a.title], ['Conferred by', a.awardedBy], ['Level', a.level], ['Date received', fmtDate(a.awardDate)],
-        ['Citation', a.citation || '—'], ['Prize / Honorarium', a.prizeAmount ? inr(a.prizeAmount) : '—'], ['Certificate', file(a, 'certificateName', a.certificateName)]];
+        ['Citation', a.citation || '—'], ['Prize / Honorarium', a.prizeAmount ? inr(a.prizeAmount) : '—'], ['Certificate', file(a, 'certificateName', a.certificateName)], ['Photos', <PhotoStrip r={a} names={a.photos ?? []} />]];
     },
   },
   ipr: {
@@ -165,6 +176,44 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
         ['Declaration', x.declared ? 'Confirmed: the information is accurate and all co-inventors / co-creators are listed.' : 'Not confirmed']];
     },
   },
+  students: {
+    kind: 'students', label: 'Student Collaboration', plural: 'Student Collaborations', entryPath: '/students/entry', viewPath: '/students',
+    typeOf: (r) => (r as StudentCollaboration).collaborationType, typeOptions: STUDENT_COLLAB_TYPES,
+    title: (r) => (r as StudentCollaboration).title,
+    columns: [
+      { key: 'student', label: 'Student', value: (r) => (r as StudentCollaboration).studentName },
+      { key: 'degree', label: 'Degree', value: (r) => (r as StudentCollaboration).degree },
+      { key: 'role', label: 'Role', value: (r) => (r as StudentCollaboration).role },
+      { key: 'work', label: 'Progress', value: (r) => (r as StudentCollaboration).workStatus },
+      { key: 'from', label: 'From', value: (r) => (r as StudentCollaboration).fromDate, render: (r) => fmtDate((r as StudentCollaboration).fromDate) },
+    ],
+    details: (r) => {
+      const s = r as StudentCollaboration;
+      return [['Student', s.studentName], ['Enrolment / roll number', s.enrolmentNumber || '—'], ['Degree', s.degree], ['Programme', s.programme || '—'],
+        ['Kind of collaboration', s.collaborationType], ['Your role', s.role], ['Project / thesis title', s.title],
+        ['Period', `${fmtDate(s.fromDate)} to ${s.toDate ? fmtDate(s.toDate) : 'now'}`], ['Progress', s.workStatus],
+        ['Outcomes', s.outcome || '—'], ['Related UniRise records', s.linkedRecords || '—'], ['Proof', s.documentName ? file(s, 'documentName', s.documentName) : '—']];
+    },
+  },
+  industry: {
+    kind: 'industry', label: 'Industry Project', plural: 'Industry Projects', entryPath: '/industry/entry', viewPath: '/industry',
+    typeOf: (r) => (r as IndustryProject).projectType, typeOptions: INDUSTRY_PROJECT_TYPES,
+    title: (r) => (r as IndustryProject).title,
+    columns: [
+      { key: 'company', label: 'Company', value: (r) => (r as IndustryProject).company },
+      { key: 'role', label: 'Role', value: (r) => (r as IndustryProject).role },
+      { key: 'amount', label: 'Value', value: (r) => (r as IndustryProject).amount, render: (r) => ((r as IndustryProject).amount ? inr((r as IndustryProject).amount) : '—'), num: true },
+      { key: 'work', label: 'Progress', value: (r) => (r as IndustryProject).workStatus },
+      { key: 'from', label: 'From', value: (r) => (r as IndustryProject).fromDate, render: (r) => fmtDate((r as IndustryProject).fromDate) },
+    ],
+    details: (r) => {
+      const p = r as IndustryProject;
+      return [['Company / organisation', p.company], ['Sector', p.sector || '—'], ['Project type', p.projectType], ['Project title', p.title], ['Description', p.description || '—'],
+        ['Your role', p.role], ['Project value', p.amount ? inr(p.amount) : '—'], ['Period', `${fmtDate(p.fromDate)} to ${p.toDate ? fmtDate(p.toDate) : 'now'}`],
+        ['Progress', p.workStatus], ['Company contact', p.contactPerson || '—'], ['Deliverables / outcomes', p.outcome || '—'],
+        ['MoU / work order / agreement', file(p, 'agreementName', p.agreementName)]];
+    },
+  },
 };
 
 /** Common leading/trailing columns for every list. */
@@ -173,8 +222,8 @@ export function listColumns(db: DB, kind: EntityKind, opts: { showOwner: boolean
   const byId = new Map(db.faculty.map((f) => [f.id, f]));
   return [
     { key: 'id', label: 'ID', value: (r) => r.id, className: 'nowrap' },
-    { key: 'type', label: kind === 'conferences' ? 'Participation' : kind === 'seedMoney' || kind === 'awards' ? 'Category' : kind === 'ipr' ? 'Type of IP' : 'Type', value: (r) => cfg.typeOf(r) },
-    { key: 'title', label: kind === 'conferences' ? 'Conference' : kind === 'awards' ? 'Honour / Award' : 'Title', value: (r) => cfg.title(r), className: 'title-cell' },
+    { key: 'type', label: kind === 'conferences' ? 'Participation' : kind === 'seedMoney' || kind === 'awards' ? 'Category' : kind === 'ipr' ? 'Type of IP' : kind === 'students' ? 'Collaboration' : 'Type', value: (r) => cfg.typeOf(r) },
+    { key: 'title', label: kind === 'conferences' ? 'Conference' : kind === 'awards' ? 'Honour / Award' : kind === 'students' ? 'Project / Thesis' : kind === 'industry' ? 'Project' : 'Title', value: (r) => cfg.title(r), className: 'title-cell' },
     ...(opts.showOwner ? [
       { key: 'owner', label: 'Faculty', value: (r: AnyRecord) => byId.get(r.facultyId)?.name ?? r.facultyId, className: 'nowrap' },
       { key: 'dept', label: 'Department', value: (r: AnyRecord) => byId.get(r.facultyId)?.department ?? '' },

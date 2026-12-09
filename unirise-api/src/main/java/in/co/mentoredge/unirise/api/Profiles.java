@@ -40,6 +40,18 @@ public class Profiles {
 		LINKS.put("ssrn", List.of("ssrn.com"));
 		LINKS.put("website", List.of());
 	}
+	/** A faculty member's date of birth must give an age from 25 to 80, inclusive. Mirrored in the website's types.ts. */
+	static final int DOB_MIN_AGE = 25, DOB_MAX_AGE = 80;
+
+	/** The message for an unacceptable date of birth, or "" when it is fine (blank is allowed). */
+	static String dobProblem(String dob, String today) {
+		if (dob.isEmpty()) return "";
+		java.time.LocalDate born;
+		try { born = java.time.LocalDate.parse(dob); } catch (java.time.DateTimeException e) { return "Enter a valid date of birth."; }
+		int age = java.time.Period.between(born, java.time.LocalDate.parse(today)).getYears();
+		return age < DOB_MIN_AGE || age > DOB_MAX_AGE ? "Date of birth must give an age between " + DOB_MIN_AGE + " and " + DOB_MAX_AGE + " years." : "";
+	}
+
 	static final List<String> PROFILE_KEYS = List.of("dob", "gender", "address", "summary", "researchInterests", "googleScholar", "phdGuided", "phdOngoing", "qualifications", "experience",
 		"memberships", "expertise", "keywords", "sdgs", "photo", "scholar", "primaryInterest", "highlights", "teaching", "supervision", "availableToSupervise", "availableForMedia",
 		"engagement", "media", "office", "links");
@@ -111,6 +123,12 @@ public class Profiles {
 			if (!joining.isEmpty() && exitDate.compareTo(joining) < 0) throw invalid("The last working day cannot be before the joining date.");
 		}
 		if (!validPhone(Json.str(in.get("phone"), 20))) throw invalid(PHONE_RULE);
+		String email = Json.str(in.get("email"), 200).trim();
+		if (!email.isEmpty() && !email.matches(EMAIL)) throw invalid("Enter a valid email address.");
+		if (!joining.isEmpty() && (!Records.realDate(joining) || joining.compareTo(Records.EARLIEST_YEAR + "-01-01") < 0)) throw invalid("The joining date must be a real date, from " + Records.EARLIEST_YEAR + " onwards.");
+		if (!exitDate.isEmpty() && !Records.realDate(exitDate)) throw invalid("Enter the last working day.");
+		String idProblem = idProblem(Json.str(in.get("orcid"), 19).trim(), Json.str(in.get("scopusId"), 20).trim());
+		if (!idProblem.isEmpty()) throw invalid(idProblem);
 		// A blank ORCID or Scopus ID is stored as none: the uniqueness rules apply only to real IDs (two faculty without one
 		// used to clash, 2026-12-01).
 		String orcid = Json.str(in.get("orcid"), 19).trim(), scopus = Json.str(in.get("scopusId"), 20).trim();
@@ -123,6 +141,31 @@ public class Profiles {
 				.param("s", scopus.isEmpty() ? null : scopus).param("a", active).param("er", exitReason).param("ed", exitDate).param("code", current.get("id")).update();
 		} catch (org.springframework.dao.DuplicateKeyException e) {
 			throw invalid(String.valueOf(e.getMessage()).contains("scopus") ? "This Scopus ID is already on another faculty profile." : "This ORCID is already on another faculty profile.");
+		}
+	}
+
+	static final String EMAIL = "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$";
+
+	/** ORCID and Scopus Author ID formats, or "" when both are fine (blank is allowed). */
+	static String idProblem(String orcid, String scopus) {
+		if (!orcid.isEmpty() && !orcid.matches("\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]")) return "ORCID must look like 0000-0002-1825-0097.";
+		if (!scopus.isEmpty() && !scopus.matches("\\d{6,15}")) return "The Scopus Author ID is a number (digits only), for example 57193456789.";
+		return "";
+	}
+
+	/** Years typed in the profile tables: four digits from 1950 to this year; "to" may also be "Present". Rows are named in the message. */
+	static void years(List<Object> rows, String table, String... keys) {
+		int thisYear = java.time.LocalDate.now(Records.INDIA).getYear();
+		for (int i = 0; i < rows.size(); i++) {
+			Map<String, Object> row = Json.obj(rows.get(i));
+			for (String k : keys) {
+				String v = Json.str(row.get(k)).trim();
+				if (v.isEmpty() || (k.equals("to") && v.equalsIgnoreCase("Present"))) continue;
+				if (!v.matches("\\d{4}") || Integer.parseInt(v) < Records.EARLIEST_YEAR || Integer.parseInt(v) > thisYear)
+					throw invalid(table + ", row " + (i + 1) + ": enter a year from " + Records.EARLIEST_YEAR + " to " + thisYear + (k.equals("to") ? ", or Present." : "."));
+			}
+			String from = Json.str(row.get("from")).trim(), to = Json.str(row.get("to")).trim();
+			if (from.matches("\\d{4}") && to.matches("\\d{4}") && to.compareTo(from) < 0) throw invalid(table + ", row " + (i + 1) + ": the end year cannot be before the start year.");
 		}
 	}
 
@@ -223,7 +266,8 @@ public class Profiles {
 		String scholarUrl = Json.str(b.get("googleScholar"), 300).trim();
 		if (!scholarUrl.isEmpty() && !scholarUrl.matches("https://scholar\\.google\\.[a-z.]+/.*")) throw invalid("The Google Scholar link must start with https://scholar.google.");
 		String dob = Json.str(b.get("dob"), 10);
-		if (!dob.isEmpty() && dob.compareTo(Records.today()) > 0) throw invalid("Date of birth cannot be in the future.");
+		String dobError = dobProblem(dob, Records.today());
+		if (!dobError.isEmpty()) throw invalid(dobError);
 		List<Object> supervision = new ArrayList<>(rows(b.get("supervision"), "name", "degree", "status", "year", "topic").stream().map(Json::obj).filter(x -> !Json.str(x.get("name")).isBlank())
 			.map(x -> { x.put("degree", SUPERVISION_DEGREES.contains(x.get("degree")) ? x.get("degree") : "PhD"); x.put("status", SUPERVISION_STATUS.contains(x.get("status")) ? x.get("status") : "Current"); return (Object) x; }).toList());
 		long[] phd = phdCounts(supervision);
@@ -238,6 +282,12 @@ public class Profiles {
 		LinkedHashSet<String> highlights = new LinkedHashSet<>();
 		for (Object x : Json.arr(b.get("highlights"))) { String s = Json.str(x, 40); if (highlights.size() < 6 && s.matches("(publications|grants|seedMoney|conferences|awards|ipr):[A-Z]+\\d+")) highlights.add(s); }
 
+		years(rows(b.get("qualifications"), "year"), "Educational qualifications", "year");
+		years(rows(b.get("experience"), "from", "to"), "Experience", "from", "to");
+		years(rows(b.get("memberships"), "since"), "Professional memberships", "since");
+		years(supervision, "Research supervision", "year");
+		years(rows(b.get("engagement"), "from", "to"), "Engagement", "from", "to");
+		for (Object m : media) { String d = Json.str(Json.obj(m).get("date")); if (!d.isEmpty() && (!Records.realDate(d) || d.compareTo(Records.today()) > 0)) throw invalid("Media coverage: enter a real date, not in the future."); }
 		Map<String, Object> out = new LinkedHashMap<>();
 		out.put("facultyId", code);
 		out.put("dob", dob);
@@ -299,10 +349,11 @@ public class Profiles {
 		Map<String, Object> bio = clean(biodataIn, prev, me, a.name());
 		Map<String, Object> contact = Json.of("email", Json.str(contactIn.get("email"), 200).trim(), "phone", Json.str(contactIn.get("phone"), 20),
 			"orcid", Json.str(contactIn.get("orcid"), 19).trim(), "scopusId", Json.str(contactIn.get("scopusId"), 20).trim());
-		if (!((String) contact.get("email")).matches("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")) throw invalid("Enter a valid email address.");
+		if (!((String) contact.get("email")).matches(EMAIL)) throw invalid("Enter a valid email address.");
 		if (!validPhone((String) contact.get("phone"))) throw invalid(PHONE_RULE);
 		String orcid = (String) contact.get("orcid");
-		if (!orcid.isEmpty() && !orcid.matches("\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX]")) throw invalid("ORCID must look like 0000-0002-1825-0097.");
+		String idError = idProblem(orcid, (String) contact.get("scopusId"));
+		if (!idError.isEmpty()) throw invalid(idError);
 		Map<String, Object> base = prev == null ? blank(me) : prev;
 		List<String> changed = new ArrayList<>();
 		for (String k : PROFILE_KEYS) if (!Json.write(bio.get(k)).equals(Json.write(base.get(k)))) changed.add(FIELD_LABEL.get(k));

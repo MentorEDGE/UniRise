@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { GrantProgressBar } from '../../components/grantProgress';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { Alert, DataTable, Field, Input, Modal, NumberInput, PageTitle, Panel, Select, StatusBadge, Tabs, TextArea, useToast } from '../../components/ui';
@@ -7,7 +8,7 @@ import { fmtDate, joinPresent } from '../../lib/analytics';
 import { ENTITIES, listColumns } from '../../lib/entities';
 import { adminApi, mailSender, reloadData, useStore } from '../../lib/store';
 import type { AnyRecord, Biodata, DB, EntityKind, Faculty, Grant, HistoryItem, ProfileChange, SeedMoney, Status } from '../../lib/types';
-import { DECISION_ACTIONS, ENTITY_LABEL, GRANT_OUTCOMES, STATUS_LABEL, customFieldsOf, customText, isAwaitingOffice, listOf, statusLabel } from '../../lib/types';
+import { DECISION_ACTIONS, ENTITY_LABEL, GRANT_OUTCOMES, STATUS_LABEL, customFieldsOf, customText, isAwaitingOffice, listOf, statusLabel, EARLIEST_DATE, FIELD_LIMITS } from '../../lib/types';
 import { Conversation, ProgressTracker } from '../../components/workflow';
 import { hasSchools, inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
 
@@ -33,7 +34,7 @@ function useAdmin<T>(path: string) {
 
 // ---------------- Record approvals ----------------
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 type QueueKind = EntityKind | 'profiles';
 interface ApprovalQueue { records: Record<EntityKind, AnyRecord[]>; profiles: ProfileChange[]; currentProfiles: Record<string, Biodata | null> }
 const decisionOf = (h: HistoryItem[]) => [...h].reverse().find((x) => DECISION_ACTIONS.includes(x.action));
@@ -201,21 +202,28 @@ export function GrantOutcome({ path, g, onDone }: { path: string; g: Grant; onDo
   const toast = useToast();
   const [o, setO] = useState({ outcome: g.outcome, sanctionDate: g.sanctionDate, sanctionedAmount: g.sanctionedAmount, receivedAmount: g.receivedAmount });
   const [error, setError] = useState('');
+  const running = o.outcome === 'Ongoing' || o.outcome === 'Completed';
   const save = async () => {
     if (o.receivedAmount > o.sanctionedAmount) { setError('Received amount cannot exceed the sanctioned amount.'); return; }
-    try { await adminApi('POST', path, o); toast('Funding outcome saved.'); onDone(); } catch (e) { setError((e as Error).message); }
+    if (running && (!o.sanctionDate || o.sanctionedAmount <= 0)) { setError('Enter the sanction date and the sanctioned amount.'); return; }
+    if (o.sanctionedAmount < 0 || o.receivedAmount < 0) { setError('Amounts cannot be negative.'); return; }
+    if (o.sanctionedAmount > FIELD_LIMITS.maxAmount) { setError('The sanctioned amount is too large: the most is ₹1,000 crore.'); return; }
+    if (o.sanctionDate && g.appliedDate && o.sanctionDate < g.appliedDate) { setError('The sanction date cannot be before the date the grant was applied for.'); return; }
+    try { await adminApi('POST', path, o); toast('Grant status saved.'); onDone(); } catch (e) { setError((e as Error).message); }
   };
   return (
     <div className="panel" style={{ marginTop: 12 }}>
-      <h3 className="panel-title">Funding outcome</h3>
+      <h3 className="panel-title">Grant status</h3>
+      <p className="note">Applied while the agency decides; <b>Ongoing</b> once sanctioned and the project is running; <b>Completed</b> when it ends; or Not Sanctioned. Progress is worked out from the sanction date and the grant's duration ({g.durationMonths} months).</p>
       {error && <Alert kind="error">{error}</Alert>}
       <div className="grid">
-        <Field label="Outcome"><Select value={o.outcome} onChange={(v) => setO({ ...o, outcome: v as Grant['outcome'] })} options={GRANT_OUTCOMES} /></Field>
-        <Field label="Sanction date"><input type="date" value={o.sanctionDate} onChange={(e) => setO({ ...o, sanctionDate: e.target.value })} /></Field>
-        <Field label="Sanctioned (₹)"><NumberInput value={o.sanctionedAmount} onChange={(v) => setO({ ...o, sanctionedAmount: v })} min={0} /></Field>
-        <Field label="Received (₹)"><NumberInput value={o.receivedAmount} onChange={(v) => setO({ ...o, receivedAmount: v })} min={0} /></Field>
+        <Field label="Status"><Select value={o.outcome} onChange={(v) => setO({ ...o, outcome: v as Grant['outcome'] })} options={GRANT_OUTCOMES} /></Field>
+        <Field label="Sanction date" required={running}><input type="date" value={o.sanctionDate} min={g.appliedDate || EARLIEST_DATE} max={new Date().toISOString().slice(0, 10)} onChange={(e) => setO({ ...o, sanctionDate: e.target.value })} /></Field>
+        <Field label="Sanctioned (₹)" required={running}><NumberInput value={o.sanctionedAmount} onChange={(v) => setO({ ...o, sanctionedAmount: v })} min={0} /></Field>
+        <Field label="Received so far (₹)"><NumberInput value={o.receivedAmount} onChange={(v) => setO({ ...o, receivedAmount: v })} min={0} /></Field>
       </div>
-      <div className="btn-row"><button className="btn" onClick={save}>Save outcome</button></div>
+      {running && <GrantProgressBar g={{ ...g, ...o }} />}
+      <div className="btn-row"><button className="btn" onClick={save}>Save status</button></div>
     </div>
   );
 }

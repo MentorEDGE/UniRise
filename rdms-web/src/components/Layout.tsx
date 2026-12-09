@@ -28,6 +28,8 @@ const NAV_ICONS = {
   institution: nic(<><path d="M3 21h18" /><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7" /><path d="m12 3 8 5H4Z" /></>),
   users: nic(<><circle cx="9" cy="8" r="3.2" /><path d="M3 19.5c.6-3.2 3-5 6-5s5.4 1.8 6 5" /><path d="M17 8v6M14 11h6" /></>),
   approvals: nic(<><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.2 7.5 9.5 4.4-1.3 7.5-4.9 7.5-9.5V6Z" /><path d="m8.8 12 2.2 2.2 4.2-4.4" /></>),
+  students: nic(<><path d="m12 4 9 4.5-9 4.5-9-4.5Z" /><path d="M7 10.8v4.2c1.4 1.2 3.1 1.8 5 1.8" /><circle cx="17.5" cy="16.5" r="2.2" /><path d="M14 21c.4-1.6 1.8-2.6 3.5-2.6S20.6 19.4 21 21" /></>),
+  industry: nic(<><path d="M3 20.5h18" /><path d="M4.5 20.5V10l5 3V10l5 3V6.5h5v14" /><path d="M16.5 9.5h1M16.5 13h1M16.5 16.5h1" /></>),
   seed: nic(<><path d="M12 21v-9" /><path d="M12 12c0-4 2.7-6.5 7-6.5 0 4.3-2.6 6.5-7 6.5Z" /><path d="M12 14.5c0-3.2-2.2-5.2-6-5.2 0 3.4 2.2 5.2 6 5.2Z" /><path d="M8 21h8" /></>),
 };
 const LOGOUT: MenuEntry = { label: 'Logout', action: 'logout' };
@@ -42,6 +44,8 @@ const RECORD_MENUS: MenuDef[] = [
   { label: 'Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'Conference View', to: '/conferences' }, { label: 'Conference Reports', to: '/reports/conferences' }] },
   { label: 'Honours & Awards', icon: 'awards', kind: 'awards', items: [{ label: 'Honours & Awards View', to: '/awards' }, { label: 'Honours & Awards Reports', to: '/reports/awards' }] },
   { label: 'Intellectual Property', icon: 'ipr', kind: 'ipr', items: [{ label: 'Intellectual Property View', to: '/ipr' }, { label: 'Intellectual Property Reports', to: '/reports/ipr' }] },
+  { label: 'Students', icon: 'students', kind: 'students', to: '/students' },
+  { label: 'Industry', icon: 'industry', kind: 'industry', to: '/industry' },
 ];
 const REPORTS: MenuDef = { label: 'Reports', icon: 'reports', items: [{ label: 'Annual Activity Report', to: '/reports/annual' }, 'sep', { label: 'Department Comparison', to: '/analytics/departments' }, { label: 'Participation & Compliance', to: '/analytics/participation' }] };
 
@@ -63,9 +67,11 @@ function roleMenus(role: Role, pending: number): MenuDef[] {
       { label: 'My Grants', icon: 'grants', kind: 'grants', items: [{ label: 'My Grants and Fellowships', to: '/grants' }, { label: 'Add Grant / Fellowship', to: '/grants/entry' }] },
       { label: 'My Seed Money', icon: 'seed', kind: 'seedMoney', items: [{ label: 'My Seed Money Projects', to: '/seed-money' }, { label: 'Apply for Seed Money', to: '/seed-money/entry' }] },
       { label: 'My FDPs', icon: 'fdp', kind: 'fdps', items: [{ label: 'My FDPs', to: '/fdp' }, { label: 'Add FDP', to: '/fdp/entry' }] },
-      { label: 'My Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'My Conferences', to: '/conferences' }, { label: 'Add Conference', to: '/conferences/entry' }] },
+      { label: 'My Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'My Conferences', to: '/conferences' }, { label: 'Add Conference', to: '/conferences/entry' }, { label: 'Add Conference You Conducted', to: '/conferences/entry?conducted=1' }] },
       { label: 'My Awards', icon: 'awards', kind: 'awards', items: [{ label: 'My Honours & Awards', to: '/awards' }, { label: 'Add Honour / Award', to: '/awards/entry' }] },
       { label: 'My IP', icon: 'ipr', kind: 'ipr', items: [{ label: 'My Intellectual Property', to: '/ipr' }, { label: 'Add Patent / Copyright / Trademark', to: '/ipr/entry' }] },
+      { label: 'My Students', icon: 'students', kind: 'students', items: [{ label: 'My Student Collaborations', to: '/students' }, { label: 'Add Student Collaboration', to: '/students/entry' }] },
+      { label: 'My Industry', icon: 'industry', kind: 'industry', items: [{ label: 'My Industry Projects', to: '/industry' }, { label: 'Add Industry Project', to: '/industry/entry' }] },
       { label: 'My Collaborations', icon: 'network', to: '/collaborations' },
       { label: 'My Submissions', icon: 'approvals', to: '/submissions' },
       SETTINGS,

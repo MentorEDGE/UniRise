@@ -188,14 +188,14 @@ describe('review workflow', () => {
     const d = createSeed();
     const me = d.faculty[0].id;
     const fac: Actor = { userId: me, name: 'Faculty member', role: 'faculty', facultyId: me };
-    const id = rules.saveRecord(d, fac, 'fdps', { role: 'Attended', programmeType: 'FDP', title: 'Test', organiser: 'NPTEL', sponsoredBy: '', mode: 'Online', level: 'National', fromDate: '2026-08-01', toDate: '2026-08-02', hours: 12, outcome: '', certificateName: '' }, true);
+    const id = rules.saveRecord(d, fac, 'fdps', { role: 'Attended', programmeType: 'FDP', title: 'Test', organiser: 'NPTEL', sponsoredBy: '', mode: 'Online', level: 'National', fromDate: '2026-08-01', toDate: '2026-08-02', hours: 12, outcome: '', certificateName: 'wrong.pdf' }, true);
     const get = () => d.fdps.find((x) => x.id === id)!;
     expect(get().status).toBe('Submitted');
     expect(() => rules.startReview(d, mgmt, 'fdps', id)).toThrow(/Office of Research/);
     rules.startReview(d, office, 'fdps', id);
     expect(get().status).toBe('UnderReview');
     expect(() => rules.saveRecord(d, fac, 'fdps', { ...get() } as unknown as Record<string, unknown>, false)).toThrow(/locked/);
-    rules.review(d, office, 'fdps', id, 'Rework', 'Upload the certificate.');
+    rules.review(d, office, 'fdps', id, 'Rework', 'Upload the right certificate.');
     expect(get().status).toBe('Rework');
     rules.saveRecord(d, fac, 'fdps', { ...get(), certificateName: 'c.pdf', note: 'Uploaded.' } as unknown as Record<string, unknown>, true);
     expect(get().status).toBe('Submitted');

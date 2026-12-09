@@ -9,7 +9,7 @@ import type { AnyRecord, EntityKind, HistoryItem, Status } from '../../lib/types
 import { DECISION_ACTIONS, isAwaitingOffice, isResubmission, statusLabel } from '../../lib/types';
 import { RecordDetail } from '../shared/RecordDetail';
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 interface Row { key: string; kind: EntityKind | 'profile'; id: string; what: string; title: string; status: Status; history: HistoryItem[]; updatedAt: string; comment: string }
 /** The Office of Research's latest comment (never the faculty member's own reply). */
 const lastRemark = (h: HistoryItem[]) => [...h].reverse().find((x) => x.remark && DECISION_ACTIONS.includes(x.action))?.remark ?? '';

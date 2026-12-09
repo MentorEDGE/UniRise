@@ -5,8 +5,8 @@
  */
 import type {
   AnyRecord, Author, Biodata, Course, Engagement, HistoryItem, MediaItem, ProfileLinks, Supervisee, DB, EntityKind, Faculty, Grant, Investigator, FileRef, Notice, ProfileChange, Publication, School, Settings, Status, Limits, ReportSettings } from './types';
-import { EXIT_REASONS, PROFILE_LINKS, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
-import type { IntellectualProperty } from './types';
+import { EXIT_REASONS, PROFILE_LINKS, dobProblem, FIELD_LIMITS, EARLIEST_DATE, boundsProblem, daysInclusive, idProblem, isRealDate, yearsProblem, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCTED, CONDUCT_ROLES, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, isPhotoName, GRANT_OUTCOMES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
+import type { Conference, IndustryProject, IntellectualProperty, StudentCollaboration } from './types';
 
 /** 'office' is the Office of Research acting on one institution's database (record approvals only). */
 export interface Actor { userId: string; name: string; role: 'management' | 'faculty' | 'office'; facultyId?: string }
@@ -44,7 +44,7 @@ export function canView(actor: Actor, kind: EntityKind, r: AnyRecord) {
   return creditedFaculty(kind, r).includes(actor.facultyId!);
 }
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 
 /** What management sees of a record's history: creation, the final approval and funding outcomes, never any remark. */
 export function managementHistory(h: HistoryItem[]): HistoryItem[] {
@@ -81,7 +81,7 @@ export function scopeFor(db: DB, actor: Actor): DB {
     faculty: db.faculty.filter((f) => f.id === me || f.active).map((f) => (f.id === me ? f : { id: f.id, title: f.title, name: f.name, department: f.department, designation: '', email: '', phone: '', joiningDate: '', orcid: '', scopusId: '', active: true })),
     biodata: db.biodata.filter((b) => b.facultyId === me),
     profileChanges: (db.profileChanges ?? []).filter((c) => c.facultyId === me),
-    publications: [], grants: [], seedMoney: [], fdps: [], conferences: [], awards: [], ipr: [],
+    publications: [], grants: [], seedMoney: [], fdps: [], conferences: [], awards: [], ipr: [], students: [], industry: [],
   };
   for (const k of KINDS) (out[k] as AnyRecord[]) = (db[k] as AnyRecord[]).filter((r) => canView(actor, k, r));
   return out;
@@ -95,8 +95,10 @@ const SPECS: Record<EntityKind, Spec> = {
   grants: { unit: 'string', grantType: 'string', utn: 'string', title: 'string', description: 'string', callTitle: 'string', callSource: 'string', source: 'string', agency: 'string', agencyComment: 'string', appliedDate: 'string', appliedAmount: 'number', durationMonths: 'number', erfRelated: 'boolean', matchingGrant: 'boolean', contactNumber: 'string', investigators: 'investigators', enclosures: 'strings', otherRemarks: 'string' },
   seedMoney: { appliedDate: 'string', category: 'string', title: 'string', abstract: 'string', requestedAmount: 'number', investigators: 'investigators' },
   fdps: { role: 'string', programmeType: 'string', title: 'string', organiser: 'string', sponsoredBy: 'string', mode: 'string', level: 'string', fromDate: 'string', toDate: 'string', hours: 'number', outcome: 'string', certificateName: 'string' },
-  conferences: { participation: 'string', conferenceName: 'string', paperTitle: 'string', organiser: 'string', venue: 'string', country: 'string', level: 'string', mode: 'string', fromDate: 'string', toDate: 'string', proceedingsIndexed: 'string', funding: 'string', registrationFee: 'number', amountClaimed: 'number', award: 'string', certificateName: 'string' },
-  awards: { category: 'string', title: 'string', awardedBy: 'string', level: 'string', awardDate: 'string', citation: 'string', prizeAmount: 'number', certificateName: 'string' },
+  conferences: { participation: 'string', conferenceName: 'string', paperTitle: 'string', organiser: 'string', venue: 'string', country: 'string', level: 'string', mode: 'string', fromDate: 'string', toDate: 'string', proceedingsIndexed: 'string', funding: 'string', registrationFee: 'number', amountClaimed: 'number', award: 'string', certificateName: 'string', organisingRole: 'string', sponsoredBy: 'string', sponsorAmount: 'number', participants: 'number', papersPresented: 'number', reportName: 'string' },
+  awards: { category: 'string', title: 'string', awardedBy: 'string', level: 'string', awardDate: 'string', citation: 'string', prizeAmount: 'number', certificateName: 'string', photos: 'strings' },
+  students: { studentName: 'string', enrolmentNumber: 'string', degree: 'string', programme: 'string', collaborationType: 'string', role: 'string', title: 'string', fromDate: 'string', toDate: 'string', workStatus: 'string', outcome: 'string', linkedRecords: 'string', documentName: 'string' },
+  industry: { company: 'string', sector: 'string', projectType: 'string', title: 'string', description: 'string', role: 'string', amount: 'number', fromDate: 'string', toDate: 'string', workStatus: 'string', contactPerson: 'string', outcome: 'string', agreementName: 'string' },
   ipr: { ipType: 'string', ipTypeOther: 'string', title: 'string', description: 'string', stage: 'string', applicationNumber: 'string', filingDate: 'string', grantDate: 'string', office: 'string', owner: 'string', ownerOther: 'string', funding: 'string', licensed: 'boolean', licensee: 'string', coOwners: 'string', documentName: 'string', agreementName: 'string', declared: 'boolean' },
 };
 const str = (v: unknown, max = 2000) => (typeof v === 'string' ? v.slice(0, max) : '');
@@ -131,12 +133,20 @@ function files(v: unknown): FileRef[] {
 function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
   const need = (v: unknown, label: string) => { if (typeof v === 'string' ? !v.trim() : !v) throw invalid(`${label} is required.`); };
   const today = new Date().toISOString().slice(0, 10);
+  const bound = boundsProblem(kind, r);
+  if (bound) throw invalid(bound);
   if (kind === 'publications') {
     const p = r as Publication;
     if (!PUB_TYPES.includes(p.entryType)) throw invalid('Choose an entry type.');
     need(p.title, 'Title'); need(p.venue, 'Venue');
     if (p.year > new Date().getFullYear() || p.year < 1950) throw invalid('Enter a valid publication year.');
     if (!p.authors.some((a) => a.code === r.facultyId)) throw invalid('You must be listed as one of the authors.');
+    if (p.authors.some((a) => !a.name.trim())) throw invalid('Every author needs a name.');
+    if (p.entryType === 'Journal Article') {
+      need(p.doi.trim(), 'DOI / Webpage link');
+      if (p.issn.trim() && !/^\d{7}[\dXx]$/.test(p.issn.trim())) throw invalid('ISSN must be 8 characters without hyphen or space.');
+    }
+    if (p.impactFactor < 0 || p.impactFactor > FIELD_LIMITS.maxImpactFactor) throw invalid(`Impact factor must be between 0 and ${FIELD_LIMITS.maxImpactFactor}.`);
     const doi = p.doi.trim().toLowerCase();
     if (doi) {
       const dup = db.publications.find((x) => x.id !== r.id && x.doi.trim().toLowerCase() === doi);
@@ -147,13 +157,22 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
   if (kind === 'grants' || kind === 'seedMoney') {
     const g = r as Grant;
     need(g.title, 'Title');
-    if (kind === 'grants') { need(g.agency, 'Grant agency'); if (g.appliedAmount <= 0) throw invalid('Enter the applied amount.'); }
+    if (kind === 'grants') {
+      need(g.unit, 'Grant unit'); need(g.grantType, 'Grant type'); need(g.agency, 'Grant agency'); need(g.appliedDate, 'Grant applied date');
+      if (g.appliedAmount <= 0) throw invalid('Enter the applied amount.');
+      if (!Number.isInteger(g.durationMonths) || g.durationMonths < 1 || g.durationMonths > FIELD_LIMITS.maxDurationMonths) throw invalid(`Enter the duration in whole months, from 1 to ${FIELD_LIMITS.maxDurationMonths}.`);
+      if (g.contactNumber && !/^[0-9+\- ]{7,15}$/.test(g.contactNumber.trim())) throw invalid('Enter a valid phone number.');
+      if (submit && !g.enclosures.length) throw invalid('Attach at least the proposal document before submitting.');
+    } else need((r as unknown as { abstract: string }).abstract, 'Abstract');
+    if ((r as unknown as { appliedDate: string }).appliedDate > today) throw invalid('Applied date cannot be in the future.');
     const seedMax = limitsOf(db.settings).seedMoneyMax;
     if (kind === 'seedMoney' && ((r as unknown as { requestedAmount: number }).requestedAmount <= 0 || (r as unknown as { requestedAmount: number }).requestedAmount > seedMax)) throw invalid(`Requested amount must be between ₹1 and ₹${seedMax.toLocaleString('en-IN')}.`);
     const inv = g.investigators;
     if (!inv.some((i) => i.code === r.facultyId)) throw invalid('You must be one of the investigators.');
+    if (inv.some((i) => i.sharePct < 0 || i.sharePct > 100)) throw invalid("Each investigator's share must be between 0% and 100%.");
     if (inv.reduce((a, x) => a + x.sharePct, 0) !== 100) throw invalid('Investigator shares must add up to 100%.');
     if (inv.filter((i) => i.role === 'PI').length !== 1) throw invalid('There must be exactly one PI.');
+    if (inv.some((i) => !i.name.trim())) throw invalid('Every investigator needs a name.');
   }
   if (kind === 'fdps' || kind === 'conferences') {
     const x = r as unknown as { fromDate: string; toDate: string; title?: string; conferenceName?: string };
@@ -161,6 +180,32 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
     need(x.fromDate, 'From date'); need(x.toDate, 'To date');
     if (x.toDate < x.fromDate) throw invalid('To date must be on or after the from date.');
     if (x.toDate > today) throw invalid('Enter it after it has taken place.');
+    const days = daysInclusive(x.fromDate, x.toDate);
+    const c = r as unknown as Conference;
+    if (kind === 'fdps') {
+      const f = r as unknown as { organiser: string; hours: number; certificateName: string };
+      need(f.organiser, 'Organising institution');
+      if (days > FIELD_LIMITS.maxFdpDays) throw invalid('A programme can last at most a year. Check the dates.');
+      if (f.hours <= 0) throw invalid('Enter the duration in hours.');
+      if (f.hours > days * FIELD_LIMITS.maxHoursPerDay) throw invalid(`More than ${FIELD_LIMITS.maxHoursPerDay} hours per day. Check the hours and dates.`);
+      if (submit && !f.certificateName) throw invalid('Upload the certificate before submitting.');
+    } else {
+      need(c.venue, 'Venue');
+      if (days > FIELD_LIMITS.maxConferenceDays) throw invalid(`A conference can last at most ${FIELD_LIMITS.maxConferenceDays} days. Check the dates.`);
+      if ((c.participants ?? 0) > FIELD_LIMITS.maxCount || (c.papersPresented ?? 0) > FIELD_LIMITS.maxCount) throw invalid('The number of participants or papers is too large. Check the numbers.');
+      if (c.participation === CONDUCTED) {
+        if (submit && !c.reportName) throw invalid('Upload the brochure or event report before submitting.');
+      } else {
+        if (c.participation.includes('Presented') || c.participation.includes('Invited')) need(c.paperTitle.trim(), 'Paper / talk title');
+        if (c.funding !== 'Institution' && c.amountClaimed > 0) throw invalid('Only institution-funded participation can claim an amount.');
+        if (submit && !c.certificateName) throw invalid('Upload the participation certificate before submitting.');
+      }
+    }
+    if (kind === 'conferences' && c.participation === CONDUCTED) {
+      if (!CONDUCT_ROLES.includes(c.organisingRole)) throw invalid('Choose your role in conducting the conference.');
+      if (c.participants < 1) throw invalid('Enter the number of participants.');
+      if (c.sponsorAmount < 0 || c.papersPresented < 0) throw invalid('Numbers cannot be negative.');
+    }
   }
   if (kind === 'awards') {
     const a = r as unknown as { category: string; title: string; awardedBy: string; level: string; awardDate: string; prizeAmount: number };
@@ -169,6 +214,10 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
     if (!LEVELS.includes(a.level)) throw invalid('Choose a level.');
     if (a.awardDate > today) throw invalid('Enter an honour after it has been received.');
     if (a.prizeAmount < 0) throw invalid('Prize amount cannot be negative.');
+    if (submit && !(r as unknown as { certificateName: string }).certificateName) throw invalid('Upload the certificate or letter before submitting.');
+    const photos = (r as unknown as { photos: string[] }).photos;
+    if (photos.length > AWARD_PHOTOS_MAX) throw invalid(`Add at most ${AWARD_PHOTOS_MAX} photos.`);
+    if (photos.some((n) => !isPhotoName(n))) throw invalid('Photos must be JPEG, PNG or WebP images.');
   }
   if (kind === 'ipr') {
     const x = r as unknown as IntellectualProperty;
@@ -189,11 +238,36 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
     if (submit && !x.documentName) throw invalid('Attach the filing receipt or registration certificate before submitting.');
     if (submit && !x.declared) throw invalid('Confirm the declaration before submitting.');
   }
+  if (kind === 'students' || kind === 'industry') {
+    const w = r as unknown as { fromDate: string; toDate: string; workStatus: string; role: string; title: string };
+    if (kind === 'students') {
+      const s = r as unknown as StudentCollaboration;
+      need(s.studentName, 'Student name');
+      if (!STUDENT_DEGREES.includes(s.degree)) throw invalid("Choose the student's degree.");
+      if (!STUDENT_COLLAB_TYPES.includes(s.collaborationType)) throw invalid('Choose the kind of collaboration.');
+      if (!STUDENT_ROLES.includes(s.role)) throw invalid('Choose your role.');
+      need(s.title, 'Project / thesis title');
+    } else {
+      const p = r as unknown as IndustryProject;
+      need(p.company, 'Company / organisation');
+      if (!INDUSTRY_PROJECT_TYPES.includes(p.projectType)) throw invalid('Choose the type of project.');
+      need(p.title, 'Project title');
+      if (!INDUSTRY_ROLES.includes(p.role)) throw invalid('Choose your role.');
+      if (p.amount < 0) throw invalid('Project value cannot be negative.');
+    }
+    if (!WORK_STATUS.includes(w.workStatus)) throw invalid('Choose the status: Ongoing or Completed.');
+    need(w.fromDate, 'Start date');
+    if (w.fromDate > today) throw invalid('The start date cannot be in the future.');
+    if (w.workStatus === 'Completed' && !w.toDate) throw invalid('Enter the end date of completed work.');
+    if (w.toDate && w.toDate < w.fromDate) throw invalid('The end date cannot be before the start date.');
+    if (w.workStatus === 'Completed' && w.toDate > today) throw invalid('Completed work cannot end in the future.');
+    if (kind === 'industry' && submit && !(r as unknown as IndustryProject).agreementName) throw invalid('Attach the MoU, work order or agreement before submitting.');
+  }
 }
 
 // ---------- workflow records ----------
 
-const PREFIX: Record<EntityKind, string> = { publications: 'PUB', grants: 'GRT', seedMoney: 'SM', fdps: 'FDP', conferences: 'CNF', awards: 'AWD', ipr: 'IPR' };
+const PREFIX: Record<EntityKind, string> = { publications: 'PUB', grants: 'GRT', seedMoney: 'SM', fdps: 'FDP', conferences: 'CNF', awards: 'AWD', ipr: 'IPR', students: 'STU', industry: 'IND' };
 
 function requireFaculty(actor: Actor, db: DB) {
   if (actor.role !== 'faculty' || !actor.facultyId) throw forbid('Entries are made by faculty members.');
@@ -288,9 +362,15 @@ export function updateGrantOutcome(db: DB, actor: Actor, id: string, patch: Pick
   const i = db.grants.findIndex((g) => g.id === id);
   if (i < 0) throw notFound('Grant');
   if (db.grants[i].status !== 'Approved') throw invalid('Record the outcome after the grant entry is approved.');
-  if (!['Applied', 'Sanctioned', 'Not Sanctioned', 'Completed'].includes(patch.outcome)) throw invalid('Unknown outcome.');
+  if (!(GRANT_OUTCOMES as readonly string[]).includes(patch.outcome)) throw invalid('Unknown outcome.');
   const clean = { outcome: patch.outcome, sanctionDate: str(patch.sanctionDate, 10), sanctionedAmount: num(patch.sanctionedAmount), receivedAmount: num(patch.receivedAmount) };
   if (clean.receivedAmount > clean.sanctionedAmount) throw invalid('Received amount cannot exceed the sanctioned amount.');
+  if ((clean.outcome === 'Ongoing' || clean.outcome === 'Completed') && (!clean.sanctionDate || clean.sanctionedAmount <= 0)) throw invalid('Enter the sanction date and the sanctioned amount.');
+  if (clean.sanctionDate > now().slice(0, 10)) throw invalid('The sanction date cannot be in the future.');
+  if (clean.sanctionedAmount < 0 || clean.receivedAmount < 0) throw invalid('Amounts cannot be negative.');
+  if (clean.sanctionedAmount > FIELD_LIMITS.maxAmount) throw invalid('The sanctioned amount is too large: the most is ₹1,000 crore.');
+  if (clean.sanctionDate && (!isRealDate(clean.sanctionDate) || clean.sanctionDate < EARLIEST_DATE)) throw invalid(`The sanction date must be a real date, from ${FIELD_LIMITS.earliestYear} onwards.`);
+  if (clean.sanctionDate && db.grants[i].appliedDate && clean.sanctionDate < db.grants[i].appliedDate) throw invalid('The sanction date cannot be before the date the grant was applied for.');
   const at = now();
   db.grants[i] = { ...db.grants[i], ...clean, updatedAt: at, history: [...db.grants[i].history, { at, by: actor.name, action: `Outcome set to ${clean.outcome}` }] };
 }
@@ -318,10 +398,19 @@ function cleanBiodata(b: Biodata, prev: Biodata | undefined, by: string): Biodat
   const sdgs = [...new Set(Array.isArray(b.sdgs) ? b.sdgs.filter((n) => Number.isInteger(n) && n >= 1 && n <= 17) : [])].sort((x, y) => x - y);
   const scholarUrl = str(b.googleScholar, 300).trim();
   if (scholarUrl && !/^https:\/\/scholar\.google\.[a-z.]+\//.test(scholarUrl)) throw invalid('The Google Scholar link must start with https://scholar.google.');
-  if (b.dob && str(b.dob, 10) > now().slice(0, 10)) throw invalid('Date of birth cannot be in the future.');
+  const dobError = dobProblem(str(b.dob, 10), now().slice(0, 10));
+  if (dobError) throw invalid(dobError);
   const rows = <T,>(v: unknown, keys: (keyof T)[]) => list(v, 50, (x) => Object.fromEntries(keys.map((k) => [k, str(x[k as string], 300)])) as T);
   const supervision = rows<Supervisee>(b.supervision, ['name', 'degree', 'status', 'year', 'topic']).filter((x) => x.name.trim()).map((x) => ({ ...x, degree: SUPERVISION_DEGREES.includes(x.degree) ? x.degree : 'PhD', status: SUPERVISION_STATUS.includes(x.status) ? x.status : 'Current' }));
   const phd = phdCounts(supervision);
+  const year = new Date().getFullYear();
+  const yearError = yearsProblem(rows(b.qualifications, ['year'] as never[]), 'Educational qualifications', ['year'], year)
+    || yearsProblem(rows(b.experience, ['from', 'to'] as never[]), 'Experience', ['from', 'to'], year)
+    || yearsProblem(rows(b.memberships, ['since'] as never[]), 'Professional memberships', ['since'], year)
+    || yearsProblem(supervision, 'Research supervision', ['year'], year)
+    || yearsProblem(rows(b.engagement, ['from', 'to'] as never[]), 'Engagement', ['from', 'to'], year);
+  if (yearError) throw invalid(yearError);
+  if (rows<{ headline: string; date: string }>(b.media, ['headline', 'date']).some((m) => m.headline.trim() && m.date && (!isRealDate(m.date) || m.date > now().slice(0, 10)))) throw invalid('Media coverage: enter a real date, not in the future.');
   return {
     facultyId: b.facultyId, dob: str(b.dob, 10), gender: str(b.gender, 40), address: str(b.address, 500), summary: str(b.summary, 3000),
     researchInterests: str(b.researchInterests, 1000), googleScholar: scholarUrl, phdGuided: phd ? phd.guided : num(b.phdGuided), phdOngoing: phd ? phd.ongoing : num(b.phdOngoing),
@@ -387,7 +476,8 @@ export function proposeProfileChange(db: DB, actor: Actor, input: { biodata: Bio
   const c = input.contact ?? {};
   const contact = { email: str(c.email, 200).trim(), phone: str(c.phone, 20), orcid: str(c.orcid, 19).trim(), scopusId: str(c.scopusId, 20).trim() };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact.email)) throw invalid('Enter a valid email address.');
-  if (contact.orcid && !/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(contact.orcid)) throw invalid('ORCID must look like 0000-0002-1825-0097.');
+  const idError = idProblem(contact.orcid, contact.scopusId);
+  if (idError) throw invalid(idError);
   const base = prev ? normalizeBiodata(prev) : blankBiodata(me);
   const changed = [
     ...PROFILE_KEYS.filter((k) => !same(biodata[k], base[k])),
@@ -466,6 +556,10 @@ export function saveFaculty(db: DB, actor: Actor, input: Faculty, isNew = false)
     if (!/^\d{4}-\d{2}-\d{2}$/.test(f.exitDate)) throw invalid('Enter the last working day.');
     if (f.joiningDate && f.exitDate < f.joiningDate) throw invalid('The last working day cannot be before the joining date.');
   }
+  if (f.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email)) throw invalid('Enter a valid email address.');
+  if (f.joiningDate && (!isRealDate(f.joiningDate) || f.joiningDate < EARLIEST_DATE)) throw invalid(`The joining date must be a real date, from ${FIELD_LIMITS.earliestYear} onwards.`);
+  const fIdError = idProblem(f.orcid.trim(), f.scopusId.trim());
+  if (fIdError) throw invalid(fIdError);
   if (!/^[A-Za-z0-9-]{3,20}$/.test(f.id)) throw invalid('Employee code must be 3-20 letters or digits.');
   if (!f.name) throw invalid('Name is required.');
   if (!db.settings.departments.includes(f.department)) throw invalid('Choose one of the institution’s departments.');

@@ -64,14 +64,7 @@ public class DemoData {
 			}
 			int count = 0;
 			for (String kind : Records.KINDS) for (Object x : Json.arr(data.get(kind))) {
-				var r = Json.obj(x);
-				var fields = new java.util.LinkedHashMap<String, Object>(r);
-				WORKFLOW.forEach(fields::remove);
-				db.sql("INSERT INTO record(id, kind, owner, status, data, created_at, updated_at) VALUES (:id, :k, :o, :s, CAST(:d AS jsonb), CAST(:c AS timestamptz), CAST(:u AS timestamptz))")
-					.param("id", r.get("id")).param("k", kind).param("o", r.get("facultyId")).param("s", r.get("status")).param("d", Json.write(fields))
-					.param("c", r.get("createdAt")).param("u", r.get("updatedAt")).update();
-				records.setCredits(kind, (String) r.get("id"), r);
-				events((String) r.get("id"), r);
+				insert(kind, Json.obj(x));
 				count++;
 			}
 			for (Object x : Json.arr(data.get("profileChanges"))) {
@@ -105,6 +98,77 @@ public class DemoData {
 		} finally {
 			TenantContext.clear();
 		}
+	}
+
+	/** Fields added after the first sample data (2026-12-07): filled on sample records where they are still empty. */
+	static final Map<String, List<String>> NEWER_FIELDS = Map.of(
+		"awards", List.of("photos"),
+		"conferences", List.of("organisingRole", "sponsoredBy", "sponsorAmount", "participants", "papersPresented", "reportName"));
+
+	/**
+	 * Brings a sandbox institution's sample data up to date with features added since it was loaded: records of a kind
+	 * it has none of yet (student collaborations, industry projects), the newer fields on its existing sample records
+	 * where they are still empty, and sample grants whose term has ended marked Completed. Records are matched by id and
+	 * owner; nothing anyone entered or changed is overwritten. Operator only.
+	 */
+	public Map<String, Object> topUp(String slug, Map<String, Object> body) {
+		TenantInfo t = directory.bySlug(slug).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
+		if (!t.status().equals("sandbox")) throw new ResponseStatusException(HttpStatus.CONFLICT, "demo data only for sandbox institutions");
+		Map<String, Object> data = Json.obj(body.get("db"));
+		TenantContext.set(slug);
+		try {
+			Set<String> faculty = Set.copyOf(db.sql("SELECT employee_id FROM researcher WHERE employee_id IS NOT NULL").query(String.class).list());
+			Map<String, Object> added = new java.util.LinkedHashMap<>();
+			int filled = 0, completed = 0;
+			for (String kind : Records.KINDS) {
+				List<Object> sample = Json.arr(data.get(kind));
+				if (db.sql("SELECT count(*) FROM record WHERE kind = :k").param("k", kind).query(Long.class).single() == 0) {
+					int n = 0;
+					for (Object x : sample) {
+						var r = Json.obj(x);
+						if (!faculty.contains(Json.str(r.get("facultyId")))) continue;
+						insert(kind, r);
+						n++;
+					}
+					if (n > 0) added.put(kind, n);
+					continue;
+				}
+				for (Object x : sample) {
+					var r = Json.obj(x);
+					var stored = records.one(kind, Json.str(r.get("id"), 40)).filter(s -> r.get("facultyId").equals(s.get("facultyId"))).orElse(null);
+					if (stored == null) continue;
+					Map<String, Object> patch = new java.util.LinkedHashMap<>();
+					for (String k : NEWER_FIELDS.getOrDefault(kind, List.of())) if (empty(stored.get(k)) && !empty(r.get(k))) patch.put(k, r.get(k));
+					if (kind.equals("grants") && "Ongoing".equals(stored.get("outcome")) && "Completed".equals(r.get("outcome")) && Json.str(stored.get("sanctionDate")).equals(Json.str(r.get("sanctionDate")))) {
+						patch.put("outcome", "Completed");
+						patch.put("receivedAmount", stored.get("sanctionedAmount"));
+						completed++;
+					}
+					if (patch.isEmpty()) continue;
+					db.sql("UPDATE record SET data = data || CAST(:p AS jsonb) WHERE id = :id").param("p", Json.write(patch)).param("id", r.get("id")).update();
+					filled++;
+				}
+			}
+			long seq = Json.num(data.get("seq")).longValue();
+			if (seq > 0) db.sql("SELECT setval('display_seq', GREATEST((SELECT last_value FROM display_seq), :v))").param("v", seq).query(Long.class).single();
+			return Json.of("added", added, "filled", filled, "grantsCompleted", completed);
+		} finally {
+			TenantContext.clear();
+		}
+	}
+
+	private static boolean empty(Object v) {
+		return v == null || (v instanceof String s && s.isBlank()) || (v instanceof Number n && n.doubleValue() == 0) || (v instanceof List<?> l && l.isEmpty());
+	}
+
+	private void insert(String kind, Map<String, Object> r) {
+		var fields = new java.util.LinkedHashMap<String, Object>(r);
+		WORKFLOW.forEach(fields::remove);
+		db.sql("INSERT INTO record(id, kind, owner, status, data, created_at, updated_at) VALUES (:id, :k, :o, :s, CAST(:d AS jsonb), CAST(:c AS timestamptz), CAST(:u AS timestamptz))")
+			.param("id", r.get("id")).param("k", kind).param("o", r.get("facultyId")).param("s", r.get("status")).param("d", Json.write(fields))
+			.param("c", r.get("createdAt")).param("u", r.get("updatedAt")).update();
+		records.setCredits(kind, (String) r.get("id"), r);
+		events((String) r.get("id"), r);
 	}
 
 	private void events(String id, Map<String, Object> r) {

@@ -5,7 +5,7 @@ import { Alert, Attainment, Field, Input, NumberInput, PageTitle, Panel, Select,
 import { biodataCompleteness, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
 import { creditedFaculty, proposeProfileChange, useStore } from '../../lib/store';
 import { StatusBadge } from '../../components/ui';
-import { PROFILE_LINKS, STATUS_LABEL, latestFirst, linkAllowed } from '../../lib/types';
+import { DOB_MAX_AGE, DOB_MIN_AGE, PROFILE_LINKS, STATUS_LABEL, dobProblem, idProblem, isRealDate, latestFirst, linkAllowed, yearsProblem } from '../../lib/types';
 import { ProgressTracker } from '../../components/workflow';
 import { blankBiodata, normalizeBiodata, phdCounts } from '../../lib/domain';
 import type { Biodata, Course, Engagement, Experience, Faculty, MediaItem, Membership, Qualification, Supervisee } from '../../lib/types';
@@ -145,10 +145,19 @@ export function BiodataEdit() {
   const phd = phdCounts(bio.supervision.filter((x) => x.name.trim()));
   const remark = last && ['Rework', 'Rejected'].includes(last.status) ? [...last.history].reverse().find((h) => h.remark)?.remark : undefined;
   const save = async (submit: boolean) => {
-    if (fac.orcid && !/^\d{4}-\d{4}-\d{4}-\d{3}[\dX]$/.test(fac.orcid)) { setError('ORCID must look like 0000-0002-1825-0097.'); return; }
+    const idError = idProblem(fac.orcid.trim(), fac.scopusId.trim()); if (idError) { setError(idError); return; }
     if (fac.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(fac.email)) { setError('Enter a valid email address.'); return; }
     if (fac.phone && !/^[0-9+\- ]{7,15}$/.test(fac.phone.trim())) { setError('Enter a valid phone number (digits, spaces, + and -, 7 to 15 characters).'); return; }
-    if (bio.dob && bio.dob > new Date().toISOString().slice(0, 10)) { setError('Date of birth cannot be in the future.'); return; }
+    const dobError = dobProblem(bio.dob, localToday()); if (dobError) { setError(dobError); return; }
+    const year = new Date().getFullYear();
+    const named = <T extends object>(rows: T[], key: keyof T) => rows.filter((r) => String(r[key] ?? '').trim());
+    const yearError = yearsProblem(named(bio.qualifications, 'degree'), 'Educational qualifications', ['year'], year)
+      || yearsProblem(named(bio.experience, 'organisation'), 'Experience', ['from', 'to'], year)
+      || yearsProblem(named(bio.memberships, 'body'), 'Professional memberships', ['since'], year)
+      || yearsProblem(named(bio.supervision, 'name'), 'Research supervision', ['year'], year)
+      || yearsProblem(bio.engagement.filter((r) => r.organisation.trim() || r.role.trim()), 'Engagement', ['from', 'to'], year);
+    if (yearError) { setError(yearError); return; }
+    if (bio.media.some((m) => m.headline.trim() && m.date && (!isRealDate(m.date) || m.date > localToday()))) { setError('Media coverage: enter a real date, not in the future.'); return; }
     const badLink = PROFILE_LINKS.find((l) => bio.links[l.key] && !linkAllowed(l.key, bio.links[l.key]));
     if (badLink) { setError(`Check the ${badLink.label} link: it must be an https:// address${badLink.hosts.length ? ` on ${badLink.hosts.join(' or ')}` : ''}.`); return; }
     if (bio.media.some((m) => m.url && !/^https?:\/\//.test(m.url))) { setError('Media links must start with http:// or https://.'); return; }
@@ -188,7 +197,7 @@ export function BiodataEdit() {
       </Panel>
       <Panel title="Personal Details" size="wide">
         <div className="grid">
-          <Field label="Date of Birth"><input type="date" value={bio.dob} onChange={(e) => u({ dob: e.target.value })} /></Field>
+          <Field label="Date of Birth" hint={`Age ${DOB_MIN_AGE} to ${DOB_MAX_AGE}`}><input type="date" value={bio.dob} min={yearsAgo(DOB_MAX_AGE + 1, 1)} max={yearsAgo(DOB_MIN_AGE)} onChange={(e) => u({ dob: e.target.value })} /></Field>
           <Field label="Gender"><Select value={bio.gender} onChange={(v) => u({ gender: v })} options={['Female', 'Male', 'Other', 'Prefer not to say']} placeholder="--Select--" /></Field>
           <Field label="Address" className="span2"><TextArea value={bio.address} onChange={(v) => u({ address: v })} /></Field>
           <Field label="Ph.D. students guided (awarded)" hint={phd ? 'Counted from your supervision list below' : 'Or list your scholars under Supervision to count them automatically'}>{phd ? <input type="text" readOnly value={phd.guided} /> : <NumberInput value={bio.phdGuided} onChange={(v) => u({ phdGuided: v })} min={0} />}</Field>
@@ -330,4 +339,17 @@ function HighlightsPicker({ bio, onChange }: { bio: Biodata; onChange: (h: strin
       ) : <p className="muted">You have no approved records yet. They appear here once the Office of Research approves them.</p>}
     </Panel>
   );
+}
+
+/** Today as YYYY-MM-DD in the viewer's own time zone. */
+function localToday() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+/** The date n years before today, plus extraDays: the bounds of the date picker. */
+function yearsAgo(n: number, extraDays = 0) {
+  const d = new Date();
+  d.setFullYear(d.getFullYear() - n);
+  d.setDate(d.getDate() + extraDays);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }

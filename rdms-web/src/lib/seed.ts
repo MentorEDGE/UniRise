@@ -1,8 +1,8 @@
 import type {
-  IntellectualProperty,
+  IndustryProject, StudentCollaboration, IntellectualProperty,
   Author, Biodata, Conference, DB, Faculty, Fdp, Grant, HistoryItem, Honour, Investigator, Publication, School, SeedMoney, Status,
 } from './types';
-import { AWARD_WEIGHT_DEFAULTS, EMPTY_LINKS, IP_WEIGHT_DEFAULTS, MONTHS } from './types';
+import { AWARD_WEIGHT_DEFAULTS, CONDUCT_ROLES, EMPTY_LINKS, IP_WEIGHT_DEFAULTS, MONTHS } from './types';
 
 /** Deterministic PRNG so the sample data is identical on every machine. */
 function mulberry32(seed: number) {
@@ -101,6 +101,10 @@ const CONFS = [['International Conference on Computing and Communication Systems
   ['International Conference on Machine Learning and Data Engineering', 'Germany', 'International'],
   ['National Symposium on Emerging Trends in Engineering', 'India', 'National'], ['ACM India Joint Conference', 'India', 'National']] as const;
 const VENUES = ['Bengaluru', 'Chennai', 'Mumbai', 'Hyderabad', 'Pune', 'New Delhi', 'Kochi', 'Mangaluru'];
+/** Made-up companies for the sample industry projects, with their sector. */
+const SAMPLE_COMPANIES: [string, string][] = [['Apex Robotics Pvt Ltd', 'Manufacturing'], ['Nimbus Software Solutions', 'Information Technology'], ['GreenGrid Energy Ltd', 'Energy'],
+  ['Medivance Healthcare', 'Healthcare'], ['Coastal Cements Ltd', 'Construction'], ['Vertex Automotive Components', 'Automotive'], ['AgriSense Technologies', 'Agriculture'],
+  ['BlueWave Telecom', 'Telecommunications'], ['Helix Biologics', 'Biotechnology'], ['Sterling Pharma Labs', 'Pharmaceuticals'], ['Quantel Electronics', 'Electronics'], ['Ledgerline Fintech', 'Finance']];
 const INSTITUTIONS = ['PQR University', 'LMN Institute of Technology', 'DEF University', 'GHI Institute of Science', 'JKL University', 'STU University', 'VWX Institute', 'RST University'];
 /** Country of each placeholder partner institution (used for external co-authors on the collaboration map). */
 const COUNTRY_OF: Record<string, string> = { 'PQR University': 'India', 'LMN Institute of Technology': 'Germany', 'DEF University': 'Australia', 'GHI Institute of Science': 'Japan', 'JKL University': 'United States', 'STU University': 'United Kingdom', 'VWX Institute': 'Canada', 'RST University': 'Singapore' };
@@ -234,6 +238,8 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
     CNF: ['Upload the certificate of presentation.', 'Add the proceedings details (publisher and ISBN).'],
     AWD: ['Attach the award certificate or the official announcement.'],
     IPR: ['Attach the filing receipt with the application number visible.'],
+    STU: ['Attach the supervision allotment or project approval letter.', 'Add the student\'s enrolment number.'],
+    IND: ['Attach the signed MoU or work order.', 'The project value does not match the work order; please correct it.'],
   };
   const REPLIES = ['Corrected as suggested; the document is attached.', 'Updated the details and attached the certificate.', 'Done. Please check the revised entry.'];
   const REJECTIONS = ['Duplicate of an existing entry.', 'Outside the reporting period of the institution.'];
@@ -320,8 +326,8 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
         const applied = int(4, 60) * 100000;
         const settled = at < '2026-01-01';
         const r = rnd();
-        const outcome: Grant['outcome'] = !settled ? (r < 0.25 ? 'Sanctioned' : 'Applied') : r < 0.45 ? 'Sanctioned' : r < 0.6 && year <= 2023 ? 'Completed' : 'Not Sanctioned';
-        const sanctioned = outcome === 'Sanctioned' || outcome === 'Completed' ? Math.round(applied * (0.6 + rnd() * 0.4) / 1000) * 1000 : 0;
+        const outcome: Grant['outcome'] = !settled ? (r < 0.25 ? 'Ongoing' : 'Applied') : r < 0.45 ? 'Ongoing' : r < 0.6 && year <= 2023 ? 'Completed' : 'Not Sanctioned';
+        const sanctioned = outcome === 'Ongoing' || outcome === 'Completed' ? Math.round(applied * (0.6 + rnd() * 0.4) / 1000) * 1000 : 0;
         const ps = peer(f);
         const investigators: Investigator[] = [{ kind: 'Faculty', code: f.id, name: `${f.title} ${f.name}`, role: 'PI', institution: INST, department: f.department, sharePct: 60 }];
         if (ps.length) { const co = pick(ps); investigators.push({ kind: 'Faculty', code: co.id, name: `${co.title} ${co.name}`, role: 'Co-PI', institution: INST, department: co.department, sharePct: 40 }); }
@@ -338,6 +344,8 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
           investigators, enclosures: ['Proposal.pdf', 'Endorsement_Letter.pdf'], otherRemarks: '',
         };
         if (g.sanctionDate > '2026-10-31') g.sanctionDate = '2026-10-31';
+        // A sanctioned project whose term has run out is Completed and fully paid; the rest are still Ongoing.
+        if (g.outcome === 'Ongoing' && addDays(g.sanctionDate, g.durationMonths * 30) < '2026-11-01') Object.assign(g, { outcome: 'Completed', receivedAmount: g.sanctionedAmount });
         // The funding outcome is recorded by the Office of Research after the entry is approved; until then it is Applied.
         if (g.status !== 'Approved') Object.assign(g, { outcome: 'Applied', sanctionDate: '', sanctionedAmount: 0, receivedAmount: 0 });
         grants.push(g);
@@ -387,7 +395,19 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
           proceedingsIndexed: participation.includes('Presented') ? pick(['Scopus', 'Scopus', 'Web of Science', 'Not Indexed']) : 'NA',
           funding, registrationFee: fee, amountClaimed: funding === 'Institution' ? fee + (abroad ? int(40, 90) * 1000 : int(2, 10) * 1000) : 0,
           award: participation === 'Paper Presented' && rnd() < 0.08 ? 'Best Paper Award' : '', certificateName: `CONF_${f.id}_${year}_${k}.pdf`,
+          organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '',
         });
+        // A conference the faculty member conducted: hosted here, with the organiser details (no random draws, so the
+        // rest of the sample data stays the same).
+        if (participation === 'Organised') {
+          const n = conferences.length;
+          Object.assign(conferences[n - 1], {
+            organiser: INST, venue: VENUES[n % VENUES.length], country: 'India', funding: 'Institution', registrationFee: 0, amountClaimed: 0, certificateName: '',
+            organisingRole: CONDUCT_ROLES[n % CONDUCT_ROLES.length], sponsoredBy: ['AICTE', 'DST-SERB', 'IEEE', 'ANRF', 'Institution'][n % 5],
+            sponsorAmount: [150000, 250000, 100000, 300000, 0][n % 5], participants: 80 + (n * 37) % 220, papersPresented: 20 + (n * 13) % 90,
+            reportName: `CONF_REPORT_${f.id}_${year}.pdf`,
+          });
+        }
       }
     }
   }
@@ -410,6 +430,8 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
       ...base(f, at, 'AWD'), id: nextId('AWD'), category, title, awardedBy, level, awardDate: at,
       citation: `In recognition of contributions to ${topicsOf(f.department)[0].toLowerCase()}.`, prizeAmount: level === 'Institutional' ? 0 : pick([0, 0, 10000, 25000, 50000]),
       certificateName: `AWARD_${f.id}_${at.slice(0, 4)}.pdf`,
+      // About a third of awards come with photos of the occasion (sample file names; no picture is stored for them).
+      photos: awards.length % 3 === 0 ? [`AWARD_${f.id}_${at.slice(0, 4)}_stage.jpg`, ...(awards.length % 2 === 0 ? [`AWARD_${f.id}_${at.slice(0, 4)}_group.jpg`] : [])] : [],
     });
   };
   for (const b of biodata) {
@@ -486,6 +508,60 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
   // Expert-finder profile fields, filled last so every record above keeps its values. No links are invented.
   fillSampleExpertProfiles({ faculty, biodata, publications, grants, ipr }, rnd);
 
+  // Student collaborations and industry projects (2026-12-07), generated after everything else so the sample data
+  // above stays exactly as it was. Current faculty only; nothing starts after the day the sample data stops.
+  const span = (from: string, months: number) => { const d = new Date(`${from}T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + months); return d.toISOString().slice(0, 10); };
+  const students: StudentCollaboration[] = [];
+  const industry: IndustryProject[] = [];
+  for (const f of faculty.filter((x) => x.active)) {
+    const a = activity.get(f.id)!;
+    const nStudents = a > 0.8 ? int(2, 4) : a > 0.5 ? int(1, 2) : rnd() < 0.4 ? 1 : 0;
+    for (let k = 0; k < nStudents; k++) {
+      const degree = pick(['PhD', 'PhD', 'Masters', 'Masters', 'Masters', 'MPhil']);
+      const from = dateIn(pick(degree === 'PhD' ? [2020, 2021, 2022, 2023, 2024, 2025] : [2022, 2023, 2024, 2025, 2026]), 1, 9);
+      if (from > TODAY) continue;
+      const collaborationType = degree === 'Masters' ? pick(['Thesis / Dissertation', 'Research Project', 'Joint Publication', 'Conference Presentation', 'Competition / Hackathon']) : degree === 'MPhil' ? 'Thesis / Dissertation' : pick(['Thesis / Dissertation', 'Thesis / Dissertation', 'Joint Publication', 'Patent / IP']);
+      const thesis = collaborationType === 'Thesis / Dissertation';
+      const end = span(from, degree === 'PhD' ? int(42, 60) : degree === 'MPhil' ? 18 : int(6, 20));
+      const done = end <= TODAY;
+      const paper = collaborationType === 'Joint Publication' ? publications.find((p) => p.facultyId === f.id && p.status === 'Approved' && p.year >= Number(from.slice(0, 4))) : undefined;
+      students.push({
+        ...base(f, from, 'STU'), id: nextId('STU'),
+        studentName: `${pick(FIRST)} ${pick(LAST)}`, enrolmentNumber: `${degree === 'PhD' ? 'PHD' : degree === 'MPhil' ? 'MPH' : 'MT'}${from.slice(0, 4)}${int(100, 999)}`,
+        degree, programme: `${degree === 'PhD' ? 'PhD' : degree === 'MPhil' ? 'MPhil' : pick(['M.Tech', 'M.Sc', 'MBA', 'M.E.'])}, ${f.department}`,
+        collaborationType, role: thesis ? (rnd() < 0.8 ? 'Supervisor' : 'Co-supervisor') : pick(['Project Guide', 'Co-author / Collaborator', 'Mentor']),
+        title: `${pick(PREFIX)} ${pick(topicsOf(f.department))}`.replace(/^./, (c) => c.toUpperCase()),
+        fromDate: from, toDate: done ? end : '', workStatus: done ? 'Completed' : 'Ongoing',
+        outcome: done ? pick(degree === 'PhD' ? ['Thesis submitted and degree awarded; three journal papers', 'Degree awarded; two Q2 journal papers and a patent filed'] : ['Thesis submitted; one conference paper', 'Best project award at the department expo', 'Paper presented at an IEEE conference', 'Student placed in industry R&D']) : 'Literature review done; first experiments under way.',
+        linkedRecords: paper?.id ?? '', documentName: rnd() < 0.6 ? `STUDENT_${f.id}_${from.slice(0, 4)}_${k}.pdf` : '',
+      });
+    }
+    const nIndustry = a > 0.85 ? int(1, 3) : a > 0.55 ? (rnd() < 0.6 ? 1 : 0) : rnd() < 0.12 ? 1 : 0;
+    for (let k = 0; k < nIndustry; k++) {
+      const [company, sector] = pick(SAMPLE_COMPANIES);
+      const projectType = pick(['Consultancy', 'Consultancy', 'Sponsored Research', 'Joint Research', 'Product / Technology Development', 'Testing & Services', 'Training / Internship Programme']);
+      const from = dateIn(pick([2021, 2022, 2023, 2024, 2025, 2026]));
+      if (from > TODAY) continue;
+      const months = projectType === 'Sponsored Research' || projectType === 'Joint Research' || projectType === 'Product / Technology Development' ? int(12, 36) : int(2, 12);
+      const end = span(from, months);
+      const done = end <= TODAY;
+      const amount = projectType === 'Training / Internship Programme' ? int(1, 5) * 50000 : projectType === 'Testing & Services' ? int(1, 6) * 25000 : projectType === 'Consultancy' ? int(2, 15) * 50000 : int(5, 40) * 100000;
+      const topic = pick(topicsOf(f.department));
+      industry.push({
+        ...base(f, from, 'IND'), id: nextId('IND'), company, sector, projectType,
+        title: projectType === 'Training / Internship Programme' ? `Industry training on ${topic.toLowerCase()}` : `${pick(PREFIX)} ${topic}`.replace(/^./, (c) => c.toUpperCase()),
+        description: `${projectType} with ${company} on ${topic.toLowerCase()}.`,
+        role: projectType === 'Consultancy' ? pick(['Consultant', 'Principal Investigator']) : rnd() < 0.7 ? 'Principal Investigator' : pick(['Co-Investigator', 'Team Member']),
+        amount, fromDate: from, toDate: done ? end : '', workStatus: done ? 'Completed' : 'Ongoing',
+        contactPerson: `${pick(FIRST)} ${pick(LAST)}, ${pick(['R&D Manager', 'CTO', 'Head of Engineering', 'Plant Manager', 'Director, Innovation'])}`,
+        outcome: done ? pick(['Prototype delivered and handed over', 'Technical report submitted; a follow-on project is being discussed', 'Process improvement adopted at the plant', 'Twenty students trained; four taken on as interns']) : 'Work in progress; the first milestone is delivered.',
+        agreementName: `MOU_${f.id}_${from.slice(0, 4)}_${k}.pdf`,
+      });
+    }
+  }
+  students.sort((x, z) => x.fromDate.localeCompare(z.fromDate));
+  industry.sort((x, z) => x.fromDate.localeCompare(z.fromDate));
+
   return {
     version: 1,
     settings: {
@@ -498,7 +574,7 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
       targets: { publicationsPerFaculty: 2, fdpHoursPerFaculty: 30, conferencesPerFaculty: 1, grantAppliedPerFaculty: 0.5 },
       weights: { ...DEFAULT_WEIGHTS },
     },
-    faculty, biodata, publications, grants, seedMoney, fdps, conferences, awards, ipr, profileChanges: [],
+    faculty, biodata, publications, grants, seedMoney, fdps, conferences, awards, ipr, students, industry, profileChanges: [],
     notices: [
       { id: 'N1', at: '2026-10-20T09:00:00.000Z', title: 'Seed money window open', body: 'Applications for the Q3 seed money cycle are open until 30 November 2026.' },
       { id: 'N2', at: '2026-10-05T09:00:00.000Z', title: 'Update your profile', body: 'All faculty must complete their profiles before the NAAC peer team visit in January 2027.' },
@@ -517,7 +593,7 @@ export function emptyInstitution(name: string, tagline: string, departments: str
       targets: { publicationsPerFaculty: 2, fdpHoursPerFaculty: 30, conferencesPerFaculty: 1, grantAppliedPerFaculty: 0.5 },
       weights: { ...DEFAULT_WEIGHTS },
     },
-    faculty: [], biodata: [], publications: [], grants: [], seedMoney: [], fdps: [], conferences: [], awards: [], ipr: [], profileChanges: [], notices: [], seq: 1000,
+    faculty: [], biodata: [], publications: [], grants: [], seedMoney: [], fdps: [], conferences: [], awards: [], ipr: [], students: [], industry: [], profileChanges: [], notices: [], seq: 1000,
   };
 }
 
@@ -561,7 +637,7 @@ export function fillSampleExpertProfiles(parts: Pick<DB, 'faculty' | 'biodata' |
     b.availableForMedia = rnd() < 0.3;
     b.engagement = [
       ...(f.designation === 'Professor' ? [{ type: 'Editorial board', role: pick(['Associate Editor', 'Editorial Board Member', 'Guest Editor']), organisation: JOURNALS[bi % JOURNALS.length][0] as string, from: String(int(2016, 2024)), to: 'Present' }] : []),
-      ...(rnd() < 0.5 ? [{ type: 'Professional society', role: pick(['Section Chair', 'Committee Member', 'Treasurer']), organisation: `${pick(SOCIETIES)} ${pick(['Bangalore Section', 'Karnataka Chapter', 'Student Branch'])}`, from: String(int(2018, 2025)), to: rnd() < 0.5 ? 'Present' : String(int(2024, 2026)) }] : []),
+      ...(rnd() < 0.5 ? [{ type: 'Professional society', role: pick(['Section Chair', 'Committee Member', 'Treasurer']), organisation: `${pick(SOCIETIES)} ${pick(['Bangalore Section', 'Karnataka Chapter', 'Student Branch'])}`, ...((from) => ({ from: String(from), to: rnd() < 0.5 ? 'Present' : String(Math.max(from, int(2024, 2026))) }))(int(2018, 2025)) }] : []),
       ...(senior && rnd() < 0.4 ? [{ type: 'Industry / advisory', role: pick(['Technical Advisor', 'Advisory Board Member']), organisation: pick(['A regional start-up incubator', 'An industry consortium', 'A state technology mission']), from: String(int(2019, 2025)), to: 'Present' }] : []),
       ...(f.designation === 'Professor' && rnd() < 0.35 ? [{ type: 'Policy contribution', role: 'Written submission', organisation: pick(['State higher-education council consultation', 'Draft research policy consultation']), from: String(int(2021, 2025)), to: '' }] : []),
     ];
@@ -571,7 +647,7 @@ export function fillSampleExpertProfiles(parts: Pick<DB, 'faculty' | 'biodata' |
     b.highlights = [
       ...mine(parts.publications, (p) => p.authors.some((a) => a.code === f.id) && (p.quartile === 'Q1' || p.quartile === 'Q2')).slice(-3).map((p) => `publications:${p.id}`),
       ...mine(parts.ipr ?? [], (x) => x.facultyId === f.id).slice(-1).map((x) => `ipr:${x.id}`),
-      ...mine(parts.grants, (g) => g.investigators.some((i) => i.code === f.id) && (g.outcome === 'Sanctioned' || g.outcome === 'Completed')).slice(-1).map((g) => `grants:${g.id}`),
+      ...mine(parts.grants, (g) => g.investigators.some((i) => i.code === f.id) && (g.outcome === 'Ongoing' || g.outcome === 'Completed')).slice(-1).map((g) => `grants:${g.id}`),
     ].slice(0, 4);
   });
 }

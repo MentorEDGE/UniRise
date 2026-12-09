@@ -1,12 +1,13 @@
 import { useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { Field, FileName, Input, NumberInput, PageTitle, Panel, Select, TextArea, YesNo } from '../../components/ui';
 import { getDB, useStore } from '../../lib/store';
 import {
-  AWARD_CATEGORIES, CONF_PARTICIPATION, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, wordCount, FDP_ROLES, FUNDING, GRANT_UNITS, INDEXING, LEVELS, MODES, MONTHS,
-  PUB_TYPES, QUARTILES,
-} from '../../lib/types';
-import type { AnyRecord, Conference, Fdp, Grant, Honour, IntellectualProperty, PubType, Publication, SeedMoney } from '../../lib/types';
+  AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCT_ROLES, CONDUCTED, CONF_PARTICIPATION, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, INDUSTRY_SECTORS, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, wordCount, FDP_ROLES, FUNDING, GRANT_UNITS, INDEXING, LEVELS, MODES, MONTHS,
+  PUB_TYPES, QUARTILES, FIELD_LIMITS, daysInclusive } from '../../lib/types';
+import type { AnyRecord, Conference, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, PubType, Publication, SeedMoney, StudentCollaboration } from '../../lib/types';
+import { PhotoStrip } from '../../components/photos';
 import { AuthorTable, BlockedEntry, InvestigatorTable, SaveBar, selfAuthor, selfInvestigator, useEntry, validateInvestigators } from './entryKit';
 import type { Errors } from './entryKit';
 import { fileUrl } from '../../lib/store';
@@ -44,6 +45,7 @@ export function PublicationEntry() {
     required(errs, 'title', r.title.trim(), 'Title');
     required(errs, 'venue', r.venue.trim(), VENUE_LABEL[r.entryType] ?? 'Venue');
     if (r.year > thisYear() || r.year < 1950) errs.year = 'Enter a valid publication year.';
+    if (r.impactFactor < 0 || r.impactFactor > FIELD_LIMITS.maxImpactFactor) errs.impactFactor = `Impact factor must be between 0 and ${FIELD_LIMITS.maxImpactFactor}.`;
     if (r.entryType === 'Journal Article') {
       required(errs, 'doi', r.doi.trim(), 'DOI / Webpage link');
       if (r.issn && !/^\d{7}[\dXx]$/.test(r.issn)) errs.issn = 'ISSN must be 8 characters without hyphen or space.';
@@ -97,7 +99,7 @@ export function PublicationEntry() {
             <Field label="Indexing"><Select value={r.indexing} onChange={(v) => u({ indexing: v })} options={INDEXING} /></Field>
             {t === 'Journal Article' && <>
               <Field label="Quartile"><Select value={r.quartile} onChange={(v) => u({ quartile: v })} options={QUARTILES} /></Field>
-              <Field label="Impact Factor"><NumberInput value={r.impactFactor} onChange={(v) => u({ impactFactor: v })} step="0.1" min={0} /></Field>
+              <Field label="Impact Factor" error={x.impactFactor}><NumberInput value={r.impactFactor} onChange={(v) => u({ impactFactor: v })} step="0.1" min={0} /></Field>
             </>}
             <Field label="Open Access?"><YesNo value={r.openAccess} onChange={(v) => u({ openAccess: v })} /></Field>
           </>}
@@ -146,6 +148,7 @@ export function GrantEntry() {
     required(errs, 'agency', r.agency.trim(), 'Grant agency');
     if (r.appliedDate > today()) errs.appliedDate = 'Applied date cannot be in the future.';
     if (r.appliedAmount <= 0) errs.appliedAmount = 'Enter the applied amount.';
+    if (!Number.isInteger(r.durationMonths) || r.durationMonths < 1 || r.durationMonths > FIELD_LIMITS.maxDurationMonths) errs.durationMonths = `Enter the duration in whole months, from 1 to ${FIELD_LIMITS.maxDurationMonths}.`;
     if (r.contactNumber && !/^[0-9+\- ]{7,15}$/.test(r.contactNumber)) errs.contactNumber = 'Enter a valid phone number.';
     validateInvestigators(r.investigators, r.facultyId, errs);
     if (submit && !r.enclosures.length) errs.enclosures = 'Attach at least the proposal document before submitting.';
@@ -169,7 +172,7 @@ export function GrantEntry() {
           <>
             <div className="grid">
               <Field label="Grant Unit" required error={x.unit}><Select value={r.unit} onChange={(v) => u({ unit: v })} options={GRANT_UNITS} placeholder="--Select--" /></Field>
-              <Field label="Grant Status"><input type="text" readOnly value={r.status} /></Field>
+              <Field label="Approval Status"><input type="text" readOnly value={r.status} /></Field>
               <Field label="Grant Type" required error={x.grantType}><Select value={r.grantType} onChange={(v) => u({ grantType: v })} options={withCurrent(listOf(getDB().settings, 'grantTypes'), r.grantType)} placeholder="--Select--" /></Field>
               <Field label="Grant ID"><input type="text" readOnly value={r.id || 'Generated on save'} /></Field>
               <Field label="UTN" hint="Unique transaction number from the agency portal"><Input value={r.utn} onChange={(v) => u({ utn: v })} /></Field>
@@ -177,7 +180,7 @@ export function GrantEntry() {
               <Field label="Applied Amount (in INR)" required error={x.appliedAmount}><NumberInput value={r.appliedAmount} onChange={(v) => u({ appliedAmount: v })} min={0} /></Field>
               <Field label="Contact Number" error={x.contactNumber}><Input value={r.contactNumber} onChange={(v) => u({ contactNumber: v })} /></Field>
               <Field label="Grant Source"><Select value={r.source} onChange={(v) => u({ source: v })} options={withCurrent(listOf(getDB().settings, 'grantSources'), r.source)} /></Field>
-              <Field label="Duration Of The Grant" hint="(in months)"><NumberInput value={r.durationMonths} onChange={(v) => u({ durationMonths: v })} min={1} /></Field>
+              <Field label="Duration Of The Grant" hint="(in months)" error={x.durationMonths}><NumberInput value={r.durationMonths} onChange={(v) => u({ durationMonths: v })} min={1} /></Field>
               <Field label="ERF Related?" hint="(Environmental Research Fund)"><YesNo value={r.erfRelated} onChange={(v) => u({ erfRelated: v })} /></Field>
               <Field label="Matching grant required for capital items?" hint="(If mandated by funding agency)"><YesNo value={r.matchingGrant} onChange={(v) => u({ matchingGrant: v })} /></Field>
               <Field label="Grant Title" required error={x.title} className="span2"><TextArea value={r.title} onChange={(v) => u({ title: v })} /></Field>
@@ -289,6 +292,7 @@ export function FdpEntry() {
     required(errs, 'toDate', r.toDate, 'To date');
     if (r.fromDate && r.toDate && r.toDate < r.fromDate) errs.toDate = 'To date must be on or after the from date.';
     if (r.toDate > today()) errs.toDate = 'Enter programmes after they are completed.';
+    else if (r.fromDate && r.toDate >= r.fromDate && daysInclusive(r.fromDate, r.toDate) > FIELD_LIMITS.maxFdpDays) errs.toDate = 'A programme can last at most a year. Check the dates.';
     if (r.hours <= 0) errs.hours = 'Enter the duration in hours.';
     else if (r.hours > daysBetween(r.fromDate, r.toDate) * 10 && r.fromDate && r.toDate) errs.hours = 'More than 10 hours per day — please check.';
     if (submit && !r.certificateName) errs.certificate = 'Upload the certificate before submitting.';
@@ -323,48 +327,92 @@ export function FdpEntry() {
 
 // ---------------- Conference ----------------
 
+const TOOK_PART = CONF_PARTICIPATION.filter((p) => p !== CONDUCTED);
+
+/** "Add Conference" and "Add Conference You Conducted" share the form; a fresh form for each link. */
 export function ConferenceEntry() {
+  const { search } = useLocation();
+  return <ConferenceForm key={search} />;
+}
+
+function ConferenceForm() {
+  const [params] = useSearchParams();
   const e = useEntry<Conference>('conferences', () => ({
-    participation: 'Paper Presented', conferenceName: '', paperTitle: '', organiser: '', venue: '', country: 'India', level: 'National', mode: 'Offline',
+    participation: params.get('conducted') ? CONDUCTED : 'Paper Presented', conferenceName: '', paperTitle: '', organiser: '', venue: '', country: 'India', level: 'National', mode: 'Offline',
     fromDate: '', toDate: '', proceedingsIndexed: 'Scopus', funding: 'Institution', registrationFee: 0, amountClaimed: 0, award: '', certificateName: '',
+    organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '',
   }), (r, submit) => {
     const errs: Errors = {};
+    const conducted = r.participation === CONDUCTED;
     required(errs, 'conferenceName', r.conferenceName.trim(), 'Conference name');
     required(errs, 'venue', r.venue.trim(), 'Venue');
     required(errs, 'fromDate', r.fromDate, 'From date');
     required(errs, 'toDate', r.toDate, 'To date');
     if (r.fromDate && r.toDate && r.toDate < r.fromDate) errs.toDate = 'To date must be on or after the from date.';
     if (r.toDate > today()) errs.toDate = 'Enter the conference after it has taken place.';
-    if (r.participation.includes('Presented') || r.participation.includes('Invited')) required(errs, 'paperTitle', r.paperTitle.trim(), 'Paper / talk title');
-    if (r.funding !== 'Institution' && r.amountClaimed > 0) errs.amountClaimed = 'Only institution-funded participation can claim an amount.';
-    if (submit && !r.certificateName) errs.certificate = 'Upload the participation certificate before submitting.';
+    else if (r.fromDate && r.toDate >= r.fromDate && daysInclusive(r.fromDate, r.toDate) > FIELD_LIMITS.maxConferenceDays) errs.toDate = `A conference can last at most ${FIELD_LIMITS.maxConferenceDays} days. Check the dates.`;
+    if (conducted) {
+      required(errs, 'organisingRole', r.organisingRole, 'Your role');
+      if ((r.participants ?? 0) < 1) errs.participants = 'Enter the number of participants.';
+      else if ((r.participants ?? 0) > FIELD_LIMITS.maxCount) errs.participants = 'That number is too large. Check it.';
+      if ((r.papersPresented ?? 0) > FIELD_LIMITS.maxCount) errs.papersPresented = 'That number is too large. Check it.';
+      if (submit && !r.reportName) errs.report = 'Upload the brochure or event report before submitting.';
+    } else {
+      if (r.participation.includes('Presented') || r.participation.includes('Invited')) required(errs, 'paperTitle', r.paperTitle.trim(), 'Paper / talk title');
+      if (r.funding !== 'Institution' && r.amountClaimed > 0) errs.amountClaimed = 'Only institution-funded participation can claim an amount.';
+      if (submit && !r.certificateName) errs.certificate = 'Upload the participation certificate before submitting.';
+    }
     return errs;
   });
   if (e.blocked) return <BlockedEntry msg={e.blocked} />;
   const { rec: r, update: u, errors: x } = e;
+  const conducted = r.participation === CONDUCTED;
   const presenting = r.participation.includes('Presented') || r.participation.includes('Invited');
+  // Switching between taking part and conducting clears the fields that belong only to the other.
+  const pick = (c: boolean) => u(c
+    ? { participation: CONDUCTED, paperTitle: '', proceedingsIndexed: 'NA', registrationFee: 0, amountClaimed: 0, certificateName: '' }
+    : { participation: 'Paper Presented', organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '' });
   return (
     <>
-      <PageTitle sub={SUB}>{e.isNew ? 'Add Conference' : `Edit Conference ${e.rec.id}`}</PageTitle>
+      <PageTitle sub={SUB}>{e.isNew ? (conducted ? 'Add a Conference You Conducted' : 'Add Conference') : `Edit Conference ${e.rec.id}`}</PageTitle>
       {e.banner}
-      <Panel title="Conference Participation Details" size="wide">
+      <Panel title={conducted ? 'Conducted Conference Details' : 'Conference Participation Details'} size="wide">
+        {e.isNew && (
+          <fieldset className="type-pick two">
+            <legend>What are you adding?</legend>
+            <div>
+              <label className={!conducted ? 'on' : ''}><input type="radio" name="conf-kind" checked={!conducted} onChange={() => pick(false)} /><b>I took part</b><span>Presented a paper or poster, gave a talk, chaired a session or attended</span></label>
+              <label className={conducted ? 'on' : ''}><input type="radio" name="conf-kind" checked={conducted} onChange={() => pick(true)} /><b>I conducted it</b><span>You organised the conference: convener, organising secretary, coordinator or committee member</span></label>
+            </div>
+          </fieldset>
+        )}
         <div className="grid">
-          <Field label="Participation Type" required><Select value={r.participation} onChange={(v) => u({ participation: v, proceedingsIndexed: v.includes('Presented') ? r.proceedingsIndexed : 'NA' })} options={CONF_PARTICIPATION} /></Field>
+          {!conducted && <Field label="Participation Type" required><Select value={r.participation} onChange={(v) => u({ participation: v, proceedingsIndexed: v.includes('Presented') ? r.proceedingsIndexed : 'NA' })} options={TOOK_PART} /></Field>}
+          {conducted && <Field label="Your Role" required error={x.organisingRole}><Select value={r.organisingRole} onChange={(v) => u({ organisingRole: v })} options={CONDUCT_ROLES} placeholder="--Select--" /></Field>}
           <Field label="Level"><Select value={r.level} onChange={(v) => u({ level: v })} options={['National', 'International']} /></Field>
           <Field label="Mode"><Select value={r.mode} onChange={(v) => u({ mode: v })} options={MODES} /></Field>
-          <Field label="Organiser"><Input value={r.organiser} onChange={(v) => u({ organiser: v })} /></Field>
+          <Field label={conducted ? 'Organised by' : 'Organiser'} hint={conducted ? 'Your department or institution, and any partners' : undefined}><Input value={r.organiser} onChange={(v) => u({ organiser: v })} /></Field>
           <Field label="Conference Name" required error={x.conferenceName} className="span2"><TextArea value={r.conferenceName} onChange={(v) => u({ conferenceName: v })} /></Field>
-          <Field label="Paper / Talk Title" required={presenting} error={x.paperTitle} className="span2"><TextArea value={r.paperTitle} onChange={(v) => u({ paperTitle: v })} disabled={!presenting && r.participation !== 'Session Chair'} /></Field>
+          {!conducted && <Field label="Paper / Talk Title" required={presenting} error={x.paperTitle} className="span2"><TextArea value={r.paperTitle} onChange={(v) => u({ paperTitle: v })} disabled={!presenting && r.participation !== 'Session Chair'} /></Field>}
           <Field label="Venue (city)" required error={x.venue}><Input value={r.venue} onChange={(v) => u({ venue: v })} /></Field>
           <Field label="Country"><Input value={r.country} onChange={(v) => u({ country: v, level: v.trim().toLowerCase() !== 'india' ? 'International' : r.level })} /></Field>
           <Field label="From Date" required error={x.fromDate}><input type="date" value={r.fromDate} max={today()} onChange={(ev) => u({ fromDate: ev.target.value })} /></Field>
           <Field label="To Date" required error={x.toDate}><input type="date" value={r.toDate} min={r.fromDate} max={today()} onChange={(ev) => u({ toDate: ev.target.value })} /></Field>
-          {r.participation.includes('Presented') && <Field label="Proceedings Indexed In"><Select value={r.proceedingsIndexed} onChange={(v) => u({ proceedingsIndexed: v })} options={['Scopus', 'Web of Science', 'Not Indexed']} /></Field>}
-          <Field label="Funding"><Select value={r.funding} onChange={(v) => u({ funding: v, amountClaimed: v === 'Institution' ? r.amountClaimed : 0 })} options={FUNDING} /></Field>
-          <Field label="Registration Fee (₹)"><NumberInput value={r.registrationFee} onChange={(v) => u({ registrationFee: v })} min={0} /></Field>
-          <Field label="Amount Claimed from Institution (₹)" error={x.amountClaimed} hint="Registration + travel"><NumberInput value={r.amountClaimed} onChange={(v) => u({ amountClaimed: v })} min={0} disabled={r.funding !== 'Institution'} /></Field>
-          <Field label="Award (if any)"><Input value={r.award} onChange={(v) => u({ award: v })} placeholder="e.g. Best Paper Award" /></Field>
-          <Field label="Certificate" error={x.certificate} className="span2"><FileName value={r.certificateName} onChange={(v) => u({ certificateName: v })} file={fileOf(r, 'certificateName')} onFile={(f) => e.attach('certificateName', f)} /></Field>
+          {conducted ? <>
+            <Field label="Number of Participants" required error={x.participants}><NumberInput value={r.participants ?? 0} onChange={(v) => u({ participants: v })} min={0} /></Field>
+            <Field label="Papers Presented" hint="0 if none" error={x.papersPresented}><NumberInput value={r.papersPresented ?? 0} onChange={(v) => u({ papersPresented: v })} min={0} /></Field>
+            <Field label="Sponsored By" hint="AICTE, DST, IEEE, industry…"><Input value={r.sponsoredBy ?? ''} onChange={(v) => u({ sponsoredBy: v })} /></Field>
+            <Field label="Sponsorship Received (₹)" hint="0 if none" error={x.sponsorAmount}><NumberInput value={r.sponsorAmount ?? 0} onChange={(v) => u({ sponsorAmount: v })} min={0} /></Field>
+            <Field label="Proceedings Indexed In"><Select value={r.proceedingsIndexed} onChange={(v) => u({ proceedingsIndexed: v })} options={['Scopus', 'Web of Science', 'Not Indexed', 'NA']} /></Field>
+            <Field label="Brochure / Event Report" required error={x.report} className="span3"><FileName value={r.reportName ?? ''} onChange={(v) => u({ reportName: v })} file={fileOf(r, 'reportName')} onFile={(f) => e.attach('reportName', f)} /></Field>
+          </> : <>
+            {r.participation.includes('Presented') && <Field label="Proceedings Indexed In"><Select value={r.proceedingsIndexed} onChange={(v) => u({ proceedingsIndexed: v })} options={['Scopus', 'Web of Science', 'Not Indexed']} /></Field>}
+            <Field label="Funding"><Select value={r.funding} onChange={(v) => u({ funding: v, amountClaimed: v === 'Institution' ? r.amountClaimed : 0 })} options={FUNDING} /></Field>
+            <Field label="Registration Fee (₹)" error={x.registrationFee}><NumberInput value={r.registrationFee} onChange={(v) => u({ registrationFee: v })} min={0} /></Field>
+            <Field label="Amount Claimed from Institution (₹)" error={x.amountClaimed} hint="Registration + travel"><NumberInput value={r.amountClaimed} onChange={(v) => u({ amountClaimed: v })} min={0} disabled={r.funding !== 'Institution'} /></Field>
+            <Field label="Award (if any)"><Input value={r.award} onChange={(v) => u({ award: v })} placeholder="e.g. Best Paper Award" /></Field>
+            <Field label="Certificate" error={x.certificate} className="span2"><FileName value={r.certificateName} onChange={(v) => u({ certificateName: v })} file={fileOf(r, 'certificateName')} onFile={(f) => e.attach('certificateName', f)} /></Field>
+          </>}
         </div>
         <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
       </Panel>
@@ -376,7 +424,7 @@ export function ConferenceEntry() {
 
 export function AwardEntry() {
   const e = useEntry<Honour>('awards', () => ({
-    category: 'Award', title: '', awardedBy: '', level: 'National', awardDate: '', citation: '', prizeAmount: 0, certificateName: '',
+    category: 'Award', title: '', awardedBy: '', level: 'National', awardDate: '', citation: '', prizeAmount: 0, certificateName: '', photos: [],
   }), (r, submit) => {
     const errs: Errors = {};
     required(errs, 'title', r.title.trim(), 'Name of the honour or award');
@@ -385,6 +433,7 @@ export function AwardEntry() {
     if (r.awardDate > today()) errs.awardDate = 'Enter an honour after it has been received.';
     if (r.prizeAmount < 0) errs.prizeAmount = 'Prize amount cannot be negative.';
     if (submit && !r.certificateName) errs.certificate = 'Upload the certificate or letter before submitting.';
+    if ((r.photos ?? []).length > AWARD_PHOTOS_MAX) errs.photos = `Add at most ${AWARD_PHOTOS_MAX} photos.`;
     return errs;
   });
   if (e.blocked) return <BlockedEntry msg={e.blocked} />;
@@ -404,6 +453,16 @@ export function AwardEntry() {
           <Field label="Citation / What it recognises" className="span3"><TextArea value={r.citation} onChange={(v) => u({ citation: v })} /></Field>
           <Field label="Certificate / Letter" error={x.certificate}><FileName value={r.certificateName} onChange={(v) => u({ certificateName: v })} file={fileOf(r, 'certificateName')} onFile={(f) => e.attach('certificateName', f)} /></Field>
         </div>
+        <fieldset className="photo-set">
+          <legend>Photos <span className="muted">(optional, up to {AWARD_PHOTOS_MAX})</span></legend>
+          <p className="note">Photos of the occasion, such as receiving the award on stage. JPEG, PNG or WebP, up to 10 MB each. They are shown with the award once it is approved.</p>
+          {(r.photos ?? []).length < AWARD_PHOTOS_MAX && (
+            <Field label="Add a photo" error={x.photos}>
+              <FileName value="" imagesOnly onChange={() => {}} onDone={(name, f) => { u({ photos: [...(r.photos ?? []), name] }); if (f) e.attach('photos', f, { many: true }); }} />
+            </Field>
+          )}
+          <PhotoStrip r={r} names={r.photos ?? []} onRemove={(n, i) => { u({ photos: (r.photos ?? []).filter((_, j) => j !== i) }); e.attach('photos', null, { many: true, removeName: n }); }} />
+        </fieldset>
         <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
       </Panel>
     </>
@@ -520,6 +579,110 @@ export function IpEntry() {
           </label>
           {x.declared && <span className="err" role="alert">{x.declared}</span>}
           <p className="ipf-note">Submitting this form records your name and the date in place of a signature.</p>
+        </div>
+        <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
+      </Panel>
+    </>
+  );
+}
+
+// ---------------- Student collaborations ----------------
+
+/** Shared checks for work that runs over time: start, end and Ongoing / Completed. */
+function checkPeriod(r: { fromDate: string; toDate: string; workStatus: string }, errs: Errors) {
+  required(errs, 'fromDate', r.fromDate, 'Start date');
+  if (r.fromDate > today()) errs.fromDate = 'The start date cannot be in the future.';
+  if (r.workStatus === 'Completed' && !r.toDate) errs.toDate = 'Enter the end date of completed work.';
+  if (r.toDate && r.fromDate && r.toDate < r.fromDate) errs.toDate = 'The end date cannot be before the start date.';
+  if (r.workStatus === 'Completed' && r.toDate > today()) errs.toDate = 'Completed work cannot end in the future.';
+}
+
+export function StudentEntry() {
+  const e = useEntry<StudentCollaboration>('students', () => ({
+    studentName: '', enrolmentNumber: '', degree: 'PhD', programme: '', collaborationType: 'Thesis / Dissertation', role: 'Supervisor', title: '',
+    fromDate: '', toDate: '', workStatus: 'Ongoing', outcome: '', linkedRecords: '', documentName: '',
+  }), (r) => {
+    const errs: Errors = {};
+    required(errs, 'studentName', r.studentName.trim(), 'Student name');
+    required(errs, 'title', r.title.trim(), 'Project / thesis title');
+    checkPeriod(r, errs);
+    return errs;
+  });
+  if (e.blocked) return <BlockedEntry msg={e.blocked} />;
+  const { rec: r, update: u, errors: x } = e;
+  return (
+    <>
+      <PageTitle sub="Research you have done with PhD and Masters students: theses you guide, projects, joint papers and more. The Office of Research reviews it like any other entry.">{e.isNew ? 'Add Student Collaboration' : `Edit Student Collaboration ${e.rec.id}`}</PageTitle>
+      {e.banner}
+      <Panel title="Student" size="wide">
+        <div className="grid">
+          <Field label="Student Name" required error={x.studentName} className="span2"><Input value={r.studentName} onChange={(v) => u({ studentName: v })} /></Field>
+          <Field label="Degree" required><Select value={r.degree} onChange={(v) => u({ degree: v })} options={STUDENT_DEGREES} /></Field>
+          <Field label="Enrolment / Roll Number"><Input value={r.enrolmentNumber} onChange={(v) => u({ enrolmentNumber: v })} /></Field>
+          <Field label="Programme and Department" hint="e.g. M.Tech, Computer Science and Engineering" className="span2"><Input value={r.programme} onChange={(v) => u({ programme: v })} /></Field>
+        </div>
+      </Panel>
+      <Panel title="Collaboration" size="wide">
+        <div className="grid">
+          <Field label="Kind of Collaboration" required><Select value={r.collaborationType} onChange={(v) => u({ collaborationType: v })} options={STUDENT_COLLAB_TYPES} /></Field>
+          <Field label="Your Role" required><Select value={r.role} onChange={(v) => u({ role: v })} options={STUDENT_ROLES} /></Field>
+          <Field label="Status" required><Select value={r.workStatus} onChange={(v) => u({ workStatus: v, toDate: v === 'Ongoing' ? '' : r.toDate })} options={WORK_STATUS} /></Field>
+          <Field label="Proof" hint="Supervision allotment or project approval letter (optional)"><FileName value={r.documentName} onChange={(v) => u({ documentName: v })} file={fileOf(r, 'documentName')} onFile={(f) => e.attach('documentName', f)} /></Field>
+          <Field label="Project / Thesis Title" required error={x.title} className="span2"><TextArea value={r.title} onChange={(v) => u({ title: v })} /></Field>
+          <Field label="Start Date" required error={x.fromDate}><input type="date" value={r.fromDate} max={today()} onChange={(ev) => u({ fromDate: ev.target.value })} /></Field>
+          <Field label="End Date" required={r.workStatus === 'Completed'} error={x.toDate} hint={r.workStatus === 'Ongoing' ? 'Leave empty while ongoing' : undefined}><input type="date" value={r.toDate} min={r.fromDate || undefined} onChange={(ev) => u({ toDate: ev.target.value })} /></Field>
+          <Field label="Outcomes" hint="Papers, patents, prizes, degree awarded, placement…" className="span2"><TextArea value={r.outcome} onChange={(v) => u({ outcome: v })} /></Field>
+          <Field label="Related UniRise Records" hint="IDs of related entries, e.g. PUB1234, IPR1056" className="span2"><Input value={r.linkedRecords} onChange={(v) => u({ linkedRecords: v.toUpperCase() })} /></Field>
+        </div>
+        <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
+      </Panel>
+    </>
+  );
+}
+
+// ---------------- Industry projects ----------------
+
+export function IndustryEntry() {
+  const e = useEntry<IndustryProject>('industry', () => ({
+    company: '', sector: '', projectType: 'Consultancy', title: '', description: '', role: 'Principal Investigator', amount: 0,
+    fromDate: '', toDate: '', workStatus: 'Ongoing', contactPerson: '', outcome: '', agreementName: '',
+  }), (r, submit) => {
+    const errs: Errors = {};
+    required(errs, 'company', r.company.trim(), 'Company / organisation');
+    required(errs, 'title', r.title.trim(), 'Project title');
+    if (r.amount < 0) errs.amount = 'Project value cannot be negative.';
+    checkPeriod(r, errs);
+    if (submit && !r.agreementName) errs.agreement = 'Attach the MoU, work order or agreement before submitting.';
+    return errs;
+  });
+  if (e.blocked) return <BlockedEntry msg={e.blocked} />;
+  const { rec: r, update: u, errors: x } = e;
+  const companies = [...new Set(getDB().industry.map((p) => p.company))];
+  return (
+    <>
+      <PageTitle sub="Projects you have done with companies: consultancy, sponsored or joint research, product development, testing and training. The Office of Research reviews it like any other entry.">{e.isNew ? 'Add Industry Project' : `Edit Industry Project ${e.rec.id}`}</PageTitle>
+      {e.banner}
+      <Panel title="Company" size="wide">
+        <div className="grid">
+          <Field label="Company / Organisation" required error={x.company} className="span2"><Input value={r.company} onChange={(v) => u({ company: v })} list="companies" /></Field>
+          <Field label="Sector"><Input value={r.sector} onChange={(v) => u({ sector: v })} list="sectors" /></Field>
+          <Field label="Company Contact" hint="Name and designation"><Input value={r.contactPerson} onChange={(v) => u({ contactPerson: v })} /></Field>
+        </div>
+        <datalist id="companies">{companies.map((c) => <option key={c} value={c} />)}</datalist>
+        <datalist id="sectors">{INDUSTRY_SECTORS.map((c) => <option key={c} value={c} />)}</datalist>
+      </Panel>
+      <Panel title="Project" size="wide">
+        <div className="grid">
+          <Field label="Project Type" required><Select value={r.projectType} onChange={(v) => u({ projectType: v })} options={INDUSTRY_PROJECT_TYPES} /></Field>
+          <Field label="Your Role" required><Select value={r.role} onChange={(v) => u({ role: v })} options={INDUSTRY_ROLES} /></Field>
+          <Field label="Project Value (₹)" error={x.amount} hint="0 if none"><NumberInput value={r.amount} onChange={(v) => u({ amount: v })} min={0} /></Field>
+          <Field label="Status" required><Select value={r.workStatus} onChange={(v) => u({ workStatus: v, toDate: v === 'Ongoing' ? '' : r.toDate })} options={WORK_STATUS} /></Field>
+          <Field label="Project Title" required error={x.title} className="span2"><TextArea value={r.title} onChange={(v) => u({ title: v })} /></Field>
+          <Field label="Description" className="span2"><TextArea value={r.description} onChange={(v) => u({ description: v })} /></Field>
+          <Field label="Start Date" required error={x.fromDate}><input type="date" value={r.fromDate} max={today()} onChange={(ev) => u({ fromDate: ev.target.value })} /></Field>
+          <Field label="End Date" required={r.workStatus === 'Completed'} error={x.toDate} hint={r.workStatus === 'Ongoing' ? 'Leave empty while ongoing' : undefined}><input type="date" value={r.toDate} min={r.fromDate || undefined} onChange={(ev) => u({ toDate: ev.target.value })} /></Field>
+          <Field label="MoU / Work Order / Agreement" required error={x.agreement} className="span2"><FileName value={r.agreementName} onChange={(v) => u({ agreementName: v })} file={fileOf(r, 'agreementName')} onFile={(f) => e.attach('agreementName', f)} /></Field>
+          <Field label="Deliverables / Outcomes" className="span4"><TextArea value={r.outcome} onChange={(v) => u({ outcome: v })} /></Field>
         </div>
         <SaveBar extra={e.customFields} onSave={e.save} isNew={e.isNew} resubmit={e.resubmit} />
       </Panel>

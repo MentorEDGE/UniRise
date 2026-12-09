@@ -9,7 +9,7 @@ import { ENTITY_LABEL, isResubmission } from '../../lib/types';
 import { InstitutionAtAGlance } from '../mgmt/Dashboard';
 import { Tile } from '../mgmt/Analytics';
 
-const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr'];
+const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'];
 type QueueKind = EntityKind | 'profiles';
 interface Waiting { key: string; kind: QueueKind; id: string; what: string; title: string; facultyId: string; status: Status; history: HistoryItem[]; updatedAt: string }
 
