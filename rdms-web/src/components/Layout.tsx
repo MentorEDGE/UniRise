@@ -8,7 +8,7 @@ import { ThemeToggle } from './ThemeToggle';
 import type { EntityKind, Role, Settings } from '../lib/types';
 import { kindOn } from '../lib/types';
 
-type MenuEntry = { label: string; to: string } | { label: string; action: 'logout' } | 'sep';
+type MenuEntry = { label: string; to: string; /** hidden when the institution does not use this record type */ kind?: EntityKind } | { label: string; action: 'logout' } | 'sep';
 interface MenuDef { label: string; to?: string; items?: MenuEntry[]; icon?: keyof typeof NAV_ICONS; /** hidden when the institution does not use this record type (G28) */ kind?: EntityKind }
 
 const nic = (d: ReactNode) => <svg className="nav-ic" viewBox="0 0 24 24" aria-hidden>{d}</svg>;
@@ -55,25 +55,26 @@ export function menusFor(role: Role, pending: number, settings?: Settings): Menu
   // The NAAC and NIRF reports appear only for institutions that switch them on (2026-12-01).
   const accreditation: MenuEntry[] = [...(settings?.reports?.naac ? [{ label: 'NAAC Criterion III: Research', to: '/reports/naac' }] : []), ...(settings?.reports?.nirf ? [{ label: 'NIRF: Research Data', to: '/reports/nirf' }] : [])];
   const withAccreditation = (m: MenuDef): MenuDef => (m === REPORTS && accreditation.length && m.items ? { ...m, items: [m.items[0], ...accreditation, ...m.items.slice(1)] } : m);
-  return roleMenus(role, pending).filter(used).map(withAccreditation);
+  const usedItems = (m: MenuDef): MenuDef => (m.items ? { ...m, items: m.items.filter((e) => typeof e === 'string' || !('kind' in e) || !e.kind || !settings || kindOn(settings, e.kind)) } : m);
+  return roleMenus(role, pending).filter(used).map(usedItems).map(withAccreditation);
 }
 
 function roleMenus(role: Role, pending: number): MenuDef[] {
   if (role === 'faculty') {
     // Faculty work only with their own profile and records.
     return [
-      { label: 'My Profile', icon: 'profile', items: [{ label: 'My Research Profile', to: '/my-profile' }, { label: 'My Workspace', to: '/' }, { label: 'My Performance', to: '/performance' }, 'sep', { label: 'Print / Download CV', to: '/biodata' }] },
-      { label: 'My Publications', icon: 'publications', kind: 'publications', items: [{ label: 'My Publications', to: '/publications' }, { label: 'Add Publication', to: '/publications/entry' }] },
-      { label: 'My Grants', icon: 'grants', kind: 'grants', items: [{ label: 'My Grants and Fellowships', to: '/grants' }, { label: 'Add Grant / Fellowship', to: '/grants/entry' }] },
-      { label: 'My Seed Money', icon: 'seed', kind: 'seedMoney', items: [{ label: 'My Seed Money Projects', to: '/seed-money' }, { label: 'Apply for Seed Money', to: '/seed-money/entry' }] },
-      { label: 'My FDPs', icon: 'fdp', kind: 'fdps', items: [{ label: 'My FDPs', to: '/fdp' }, { label: 'Add FDP', to: '/fdp/entry' }] },
-      { label: 'My Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'My Conferences', to: '/conferences' }, { label: 'Add Conference', to: '/conferences/entry' }, { label: 'Add Conference You Conducted', to: '/conferences/entry?conducted=1' }] },
-      { label: 'My Awards', icon: 'awards', kind: 'awards', items: [{ label: 'My Honours & Awards', to: '/awards' }, { label: 'Add Honour / Award', to: '/awards/entry' }] },
-      { label: 'My IP', icon: 'ipr', kind: 'ipr', items: [{ label: 'My Intellectual Property', to: '/ipr' }, { label: 'Add Patent / Copyright / Trademark', to: '/ipr/entry' }] },
-      { label: 'My Students', icon: 'students', kind: 'students', items: [{ label: 'My Student Collaborations', to: '/students' }, { label: 'Add Student Collaboration', to: '/students/entry' }] },
-      { label: 'My Industry', icon: 'industry', kind: 'industry', items: [{ label: 'My Industry Projects', to: '/industry' }, { label: 'Add Industry Project', to: '/industry/entry' }] },
-      { label: 'My Collaborations', icon: 'network', to: '/collaborations' },
-      { label: 'My Submissions', icon: 'approvals', to: '/submissions' },
+      { label: 'Profile', icon: 'profile', items: [{ label: 'My Research Profile', to: '/my-profile' }, { label: 'My Workspace', to: '/' }, { label: 'My Performance', to: '/performance' }, 'sep', { label: 'Print / Download CV', to: '/biodata' }] },
+      { label: 'Publications', icon: 'publications', kind: 'publications', items: [{ label: 'My Publications', to: '/publications' }, { label: 'Add Publication', to: '/publications/entry' }] },
+      { label: 'Grants', icon: 'grants', kind: 'grants', items: [{ label: 'My Grants and Fellowships', to: '/grants' }, { label: 'Add Grant / Fellowship', to: '/grants/entry' }] },
+      { label: 'Seed Money', icon: 'seed', kind: 'seedMoney', items: [{ label: 'My Seed Money Projects', to: '/seed-money' }, { label: 'Apply for Seed Money', to: '/seed-money/entry' }] },
+      { label: 'FDPs', icon: 'fdp', kind: 'fdps', items: [{ label: 'My FDPs', to: '/fdp' }, { label: 'Add FDP', to: '/fdp/entry' }] },
+      { label: 'Conferences', icon: 'conferences', kind: 'conferences', items: [{ label: 'My Conferences', to: '/conferences' }, { label: 'Add Conference', to: '/conferences/entry' }, { label: 'Add Conference You Conducted', to: '/conferences/entry?conducted=1' }] },
+      { label: 'Awards', icon: 'awards', kind: 'awards', items: [{ label: 'My Honours & Awards', to: '/awards' }, { label: 'Add Honour / Award', to: '/awards/entry' }] },
+      { label: 'IP', icon: 'ipr', kind: 'ipr', items: [{ label: 'My Intellectual Property', to: '/ipr' }, { label: 'Add Patent / Copyright / Trademark', to: '/ipr/entry' }] },
+      { label: 'Industry', icon: 'industry', kind: 'industry', items: [{ label: 'My Industry Projects', to: '/industry' }, { label: 'Add Industry Project', to: '/industry/entry' }] },
+      // Student collaborations sit under Collaborations (2026-12-11); adding one is the button on that list and on My Workspace.
+      { label: 'Collaborations', icon: 'network', items: [{ label: 'My Collaborations', to: '/collaborations' }, { label: 'Student Collaborations', to: '/students', kind: 'students' }] },
+      { label: 'Submissions', icon: 'approvals', to: '/submissions' },
       SETTINGS,
     ];
   }
