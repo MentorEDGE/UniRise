@@ -461,6 +461,53 @@ class InstitutionApiTest {
 		assertTrue(field(api.call("POST", "/api/records/conferences", fac, conf).body(), "result").startsWith("CNF"));
 	}
 
+	@org.springframework.beans.factory.annotation.Autowired in.co.mentoredge.unirise.api.PublicationLookup lookup;
+
+	@Test
+	void publicationsAreFilledInAndCheckedFromCrossrefAndOpenAlex() throws Exception { // 2026-12-14, with canned answers instead of the internet
+		setup();
+		String crOk = "{\"message\":{\"type\":\"journal-article\",\"title\":[\"Soil moisture sensing with <i>low-cost</i> probes\"],\"container-title\":[\"Journal of Field Sensing\"],"
+			+ "\"ISSN\":[\"1234-5679\"],\"published-print\":{\"date-parts\":[[2025,3]]},\"publisher\":\"Field Press\",\"author\":[{\"given\":\"F.\",\"family\":\"A\"},{\"given\":\"Ravi\",\"family\":\"Kumar\"}]}}";
+		String oaOk = "{\"id\":\"https://openalex.org/W1\",\"title\":\"Soil moisture sensing with low-cost probes\",\"publication_year\":2025,\"open_access\":{\"is_oa\":true},"
+			+ "\"authorships\":[{\"author\":{\"display_name\":\"Faculty A\",\"orcid\":\"https://orcid.org/0000-0003-4975-2709\"},\"institutions\":[{\"display_name\":\"ABC Institute of Technology\",\"country_code\":\"IN\"}],\"raw_affiliation_strings\":[]},"
+			+ "{\"author\":{\"display_name\":\"Ravi Kumar\",\"orcid\":null},\"institutions\":[{\"display_name\":\"Another University\",\"country_code\":\"IN\"}],\"raw_affiliation_strings\":[]}]}";
+		String crOther = "{\"message\":{\"type\":\"journal-article\",\"title\":[\"A completely different paper\"],\"container-title\":[\"Other Journal\"],\"ISSN\":[\"9999-9999\"],"
+			+ "\"published-print\":{\"date-parts\":[[2019]]},\"author\":[{\"given\":\"Someone\",\"family\":\"Else\"}]}}";
+		lookup.useFetcher(url -> url.contains("unirise-ok") ? (url.contains("crossref") ? crOk : oaOk) : url.contains("unirise-other") ? (url.contains("crossref") ? crOther : null) : null);
+		Caller fac = faculty("a"), office = office();
+		// the form fills itself in from the DOI (a doi.org link works too)
+		var found = api.call("GET", "/api/doi-lookup?doi=https://doi.org/10.5555/unirise-ok", fac, null);
+		assertEquals(200, found.statusCode(), found.body());
+		assertTrue(found.body().contains("\"title\":\"Soil moisture sensing with low-cost probes\"") && found.body().contains("\"issn\":\"12345679\"") && found.body().contains("\"year\":2025"), found.body());
+		assertTrue(api.call("GET", "/api/doi-lookup?doi=10.5555/unirise-missing", fac, null).body().contains("\"found\":false"));
+		assertEquals(400, api.call("GET", "/api/doi-lookup?doi=not-a-doi", fac, null).statusCode());
+		assertEquals(403, api.call("GET", "/api/doi-lookup?doi=10.5555/unirise-ok", director(), null).statusCode());          // management doesn't enter papers
+		assertEquals(403, api.call("GET", "/api/office/approvals/publications/checks", fac, null).statusCode());              // checks are the Office's
+		String pub = "{\"record\":{\"entryType\":\"Journal Article\",\"title\":\"TITLE\",\"venue\":\"Journal of Field Sensing\",\"year\":2025,\"issn\":\"12345679\",\"doi\":\"DOI\","
+			+ "\"pdfName\":\"p.pdf\",\"authors\":[{\"kind\":\"Faculty\",\"code\":\"EMP1001\",\"name\":\"Faculty A\"}]},\"submit\":true}";
+		String ok = field(api.call("POST", "/api/records/publications", fac, pub.replace("TITLE", "Soil moisture sensing with low-cost probes").replace("DOI", "10.5555/unirise-ok")).body(), "result");
+		String other = field(api.call("POST", "/api/records/publications", fac, pub.replace("TITLE", "My other paper").replace("DOI", "10.5555/unirise-other")).body(), "result");
+		String missing = field(api.call("POST", "/api/records/publications", fac, pub.replace("TITLE", "Unregistered paper").replace("DOI", "10.5555/unirise-missing")).body(), "result");
+		// checked in the background after submitting
+		Map<String, Object> checks = Map.of();
+		for (int i = 0; i < 50 && !(checks.containsKey(ok) && checks.containsKey(other) && checks.containsKey(missing)); i++) {
+			Thread.sleep(200);
+			checks = JSON.readValue(api.call("GET", "/api/office/approvals/publications/checks", office, null).body(), Map.class);
+		}
+		assertEquals("Verified", ((Map<?, ?>) checks.get(ok)).get("status"), String.valueOf(checks.get(ok)));
+		assertEquals("Review", ((Map<?, ?>) checks.get(other)).get("status"), String.valueOf(checks.get(other)));
+		assertEquals("NotFound", ((Map<?, ?>) checks.get(missing)).get("status"), String.valueOf(checks.get(missing)));
+		assertTrue(String.valueOf(checks.get(other)).contains("Not among the 1 registered authors"), String.valueOf(checks.get(other)));
+		// the Office approves the verified ones together; anything not verified is left for a manual review
+		var bulk = api.call("POST", "/api/office/approvals/publications/approve-verified", office, "{\"ids\":[\"" + ok + "\",\"" + other + "\",\"" + missing + "\"]}");
+		assertEquals(200, bulk.statusCode(), bulk.body());
+		assertTrue(bulk.body().contains("\"approved\":[\"" + ok + "\"]") && bulk.body().contains("\"skipped\":[\"" + other + "\",\"" + missing + "\"]"), bulk.body());
+		assertTrue(list(data(director()), "publications").stream().anyMatch(r -> ok.equals(r.get("id"))));
+		assertFalse(list(data(director()), "publications").stream().anyMatch(r -> other.equals(r.get("id"))));
+		assertEquals(403, api.call("POST", "/api/office/approvals/publications/approve-verified", fac, "{\"ids\":[\"" + other + "\"]}").statusCode());
+		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
+	}
+
 	@Test
 	void fieldLimitsAreCheckedOnTheServer() throws Exception { // 2026-12-08: the same bounds as the website's forms
 		setup();

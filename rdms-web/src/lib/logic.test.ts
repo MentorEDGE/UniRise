@@ -6,6 +6,7 @@ import type { Actor } from './domain';
 import { REPORTS, runReport } from './reports';
 import { naacTables, nirfTables } from './accreditation';
 import { createSeed, placeholderName } from './seed';
+import { publicationFromDoi, samePerson } from './doi';
 import { boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, yearsProblem } from './types';
 import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
@@ -571,3 +572,27 @@ describe('field limits (2026-12-08)', () => {
     for (const f of d.faculty) expect(idProblem(f.orcid, f.scopusId), f.id).toBe('');
   });
 });
+
+describe('filling a publication in from its DOI (2026-12-14)', () => {
+  it('recognises the faculty member and colleagues among the authors', () => {
+    expect(samePerson({ name: 'R. K. Sharma' }, { name: 'Rajesh Kumar Sharma' })).toBe(true);
+    expect(samePerson({ name: 'Anita Sharma' }, { name: 'Rajesh Sharma' })).toBe(false);
+    expect(samePerson({ name: 'Someone', orcid: '0000-0002-1825-0097' }, { name: 'Other', orcid: '0000-0002-1825-0097' })).toBe(true);
+    const me = db.faculty.find((f) => f.id === 'EMP1001')!, colleague = db.faculty.find((f) => f.id === 'EMP1002')!;
+    const self = { kind: 'Faculty' as const, code: me.id, name: `${me.title} ${me.name}`, institution: db.settings.institutionName, department: me.department, email: me.email };
+    const r = db.publications.find((p) => p.facultyId === 'EMP1001')!;
+    const found = { found: true, doi: '10.5555/x', entryType: 'Conference Paper' as const, title: 'A paper', venue: 'Proc. X', year: 2025, month: 3, issn: '12345679', openAccess: true, sources: ['Crossref', 'OpenAlex'],
+      authors: [{ name: 'Jane External', orcid: '', institution: 'Another University', country: 'GB' }, { name: me.name, orcid: '', institution: '', country: 'IN' }, { name: colleague.name, orcid: '', institution: '', country: 'IN' }] };
+    const { patch, filled, selfFound } = publicationFromDoi(found, r, self, db, true, 2026);
+    expect(selfFound).toBe(true);
+    expect(patch).toMatchObject({ doi: 'https://doi.org/10.5555/x', entryType: 'Conference Paper', quartile: 'NA', title: 'A paper', year: 2025, month: 'Mar', issn: '12345679', openAccess: true });
+    expect(patch.authors!.map((a) => [a.kind, a.code])).toEqual([['External', ''], ['Faculty', 'EMP1001'], ['Faculty', 'EMP1002']]);
+    expect(patch.authors![0].country).toBe('United Kingdom');
+    expect(filled).toContain('3 authors');
+    const notMe = publicationFromDoi({ ...found, authors: [found.authors[0]] }, r, self, db, false, 2026);
+    expect(notMe.selfFound).toBe(false);
+    expect(notMe.patch.authors![0].code).toBe('EMP1001'); // kept, first, for the faculty member to place
+    expect(notMe.patch.entryType).toBeUndefined();         // an existing entry keeps its type
+  });
+});
+

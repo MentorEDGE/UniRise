@@ -128,6 +128,8 @@ public class Records {
 	private final Notifier notifier;
 	private final DecisionMail decisionMail;
 	@org.springframework.beans.factory.annotation.Autowired private Webhooks webhooks;
+	/** Publications are checked against Crossref and OpenAlex when submitted (2026-12-14). */
+	@org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy private PublicationChecks publicationChecks;
 
 	public Records(@Qualifier("tenantJdbc") JdbcClient db, TransactionTemplate tx, InstitutionSettings settings, UploadCleanup uploads, Notifier notifier, DecisionMail decisionMail) {
 		this.tx = tx;
@@ -292,6 +294,7 @@ public class Records {
 			notifier.office((again ? "Resubmitted: " : "New submission: ") + Notifier.LABEL.get(kind).toLowerCase() + " " + newId,
 				a.name() + " " + (again ? "resubmitted " : "submitted ") + Notifier.nameOf(data) + (note.isEmpty() ? "" : ". Reply: " + note), "/approvals?view=awaiting&kind=" + kind);
 			decisionMail.submitted(kind, newId, Notifier.nameOf(data), a.name(), again, note);
+			if (kind.equals("publications")) publicationChecks.later(newId);
 			webhooks.fire("record.submitted", Json.of("kind", kind, "recordId", newId, "title", titleOf(data), "facultyId", me, "status", "Submitted", "resubmitted", again));
 		}
 		return newId;

@@ -11,6 +11,8 @@ import type { AnyRecord, Biodata, DB, EntityKind, Faculty, Grant, HistoryItem, P
 import { DECISION_ACTIONS, ENTITY_LABEL, GRANT_OUTCOMES, STATUS_LABEL, customFieldsOf, customText, isAwaitingOffice, listOf, statusLabel, EARLIEST_DATE, FIELD_LIMITS } from '../../lib/types';
 import { Conversation, ProgressTracker } from '../../components/workflow';
 import { hasSchools, inUnit, unitFieldLabel, unitOptions } from '../../lib/org';
+import { CHECK_BADGE, CHECK_LABEL } from '../../lib/doi';
+import type { PublicationCheck } from '../../lib/doi';
 
 interface Account {
   /** Access review (2026-11-24): when they last signed in, and two-step sign-in. */
@@ -71,6 +73,11 @@ export function AdminApprovals() {
   const db = useMemo<DB | null>(() => q && ({ ...full, ...(q.records as unknown as Pick<DB, EntityKind>) }), [q, full]);
   const counts = q ? Object.fromEntries([...KINDS.map((k) => [k, q.records[k].length]), ['profiles', q.profiles.length]]) as Record<QueueKind, number> : null;
   const k: QueueKind = kind || (counts && ([...KINDS, 'profiles'] as QueueKind[]).find((x) => counts[x])) || 'publications';
+  // Publications are checked against Crossref and OpenAlex when submitted (2026-12-14).
+  const checks = useAdmin<Record<string, PublicationCheck>>(k === 'publications' ? '/office/approvals/publications/checks' : '');
+  const toast = useToast();
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const checkOf = (id: string) => { const c = checks.data?.[id]; return c && c.current ? c : undefined; };
   const byId = new Map(full.faculty.map((f) => [f.id, f]));
   const inDept = (facultyId: string) => inUnit(full.settings, dept, byId.get(facultyId)?.department ?? '');
   const order = <T extends { updatedAt: string }>(xs: T[]) => [...xs].sort((a, b) => (pending ? a.updatedAt.localeCompare(b.updatedAt) : b.updatedAt.localeCompare(a.updatedAt)));
@@ -88,11 +95,35 @@ export function AdminApprovals() {
   ];
   const act = pending ? 'Review' : 'Open';
   // Review button first, then only what is needed to pick the entry; the full details open in the review window.
+  const checkCol: Column<AnyRecord>[] = k === 'publications' && pending ? [{
+    key: 'check', label: 'Automatic check', value: (r) => { const c = checkOf(r.id); return c ? CHECK_LABEL[c.status] : 'Not checked yet'; },
+    render: (r) => { const c = checkOf(r.id); return c ? <span className={`badge ${CHECK_BADGE[c.status]}`}>{CHECK_LABEL[c.status]}</span> : <span className="muted">Not checked yet</span>; },
+  }] : [];
   const cols: Column<AnyRecord>[] = db && k !== 'profiles' ? [
     { key: 'act', label: 'Action', value: () => '', render: (r) => <button type="button" className="btn sm" onClick={(e) => { e.stopPropagation(); setOpen(r); }}>{act}</button> },
     ...listColumns(db, k, { showOwner: true }).filter((c) => ['id', 'type', 'title', 'owner', 'dept'].includes(c.key)),
+    ...checkCol,
     ...(timing as Column<AnyRecord>[]),
   ] : [];
+  const verified = k === 'publications' && pending ? rows.filter((r) => checkOf(r.id)?.status === 'Verified').map((r) => r.id) : [];
+  const unchecked = k === 'publications' && pending ? rows.filter((r) => !checkOf(r.id) || checkOf(r.id)?.status === 'Unchecked').length : 0;
+  const approveVerified = async () => {
+    if (bulkBusy || !verified.length) return;
+    if (!window.confirm(`Approve ${verified.length} publication${verified.length === 1 ? '' : 's'}? Each one passed every automatic check: DOI registered, title, year, the faculty member among the authors and ${inst.name} in the affiliation.`)) return;
+    setBulkBusy(true);
+    try {
+      const res = await adminApi<{ approved: string[]; skipped: string[] }>('POST', '/office/approvals/publications/approve-verified', { ids: verified });
+      toast(`Approved ${res.approved.length} publication${res.approved.length === 1 ? '' : 's'}${res.skipped.length ? `; ${res.skipped.length} changed since the check and were left for review` : ''}.`);
+      refresh();
+    } catch (e) { toast((e as Error).message); } finally { setBulkBusy(false); }
+  };
+  const checkWaiting = async () => {
+    try {
+      const res = await adminApi<{ queued: number }>('POST', '/office/approvals/publications/check-pending');
+      toast(res.queued ? `Checking ${res.queued} publication${res.queued === 1 ? '' : 's'} with Crossref and OpenAlex…` : 'Every waiting publication is already checked.');
+      [4000, 12000, 30000].forEach((ms) => window.setTimeout(checks.reload, ms));
+    } catch (e) { toast((e as Error).message); }
+  };
   const profileCols: Column<ProfileChange>[] = [
     { key: 'id', label: 'Update ID', value: (c) => c.id },
     { key: 'who', label: 'Faculty', value: (c) => byId.get(c.facultyId)?.name ?? c.facultyId },
@@ -101,7 +132,7 @@ export function AdminApprovals() {
     ...(timing as Column<ProfileChange>[]),
   ];
   profileCols.unshift({ key: 'act', label: 'Action', value: () => '', render: (c) => <button type="button" className="btn sm" onClick={(e) => { e.stopPropagation(); setOpenProfile(c); }}>{act}</button> });
-  const refresh = () => { queue.reload(); totals.reload(); void reloadData(); window.dispatchEvent(new Event('rdms:approvals')); };
+  const refresh = () => { queue.reload(); totals.reload(); checks.reload(); void reloadData(); window.dispatchEvent(new Event('rdms:approvals')); };
   const count = (v: View) => (v === 'awaiting' || v === 'review' || v === 'returned' ? totals.data?.[v] : undefined);
   const label = (x: QueueKind) => (x === 'profiles' ? 'Profile updates' : ENTITY_LABEL[x]);
   return (
@@ -114,11 +145,18 @@ export function AdminApprovals() {
           <Field label={unitFieldLabel(full.settings)}><Select value={dept} onChange={setDept} options={unitOptions(full.settings)} placeholder={hasSchools(full.settings) ? 'All schools and departments' : 'All departments'} /></Field>
         </div>
         {counts && <Tabs value={k} onChange={setKind} tabs={([...KINDS, 'profiles'] as QueueKind[]).map((x) => ({ id: x, label: `${label(x)} (${counts[x]})` }))} />}
+        {k === 'publications' && pending && rows.length > 0 && (
+          <div className="btn-row" style={{ alignItems: 'center', marginBottom: 8 }}>
+            <button className="btn ok sm" disabled={bulkBusy || !verified.length} onClick={approveVerified}>{verified.length ? `Approve ${verified.length} verified` : 'None verified yet'}</button>
+            {unchecked > 0 && <button className="btn secondary sm" onClick={checkWaiting}>Check {unchecked} not yet checked</button>}
+            <span className="note" style={{ margin: 0 }}>Publications are checked against Crossref and OpenAlex when submitted. <b>Verified</b> means every check passed; open any entry to see the details. You still decide.</span>
+          </div>
+        )}
         {k === 'profiles'
           ? <DataTable rows={profileRows} columns={profileCols} rowKey={(c) => c.id} onRowClick={setOpenProfile} empty={q ? 'No profile updates here.' : 'Loading…'} />
           : <DataTable rows={rows} columns={cols} rowKey={(r) => r.id} onRowClick={setOpen} exportName={`${view}_${k}`} empty={q ? `No ${ENTITIES[k].plural.toLowerCase()} here.` : 'Loading…'} />}
       </Panel>
-      {open && db && k !== 'profiles' && <ReviewEntry inst={inst} db={db} kind={k} r={open} onClose={() => { setOpen(null); refresh(); }} onDone={() => { setOpen(null); refresh(); }} />}
+      {open && db && k !== 'profiles' && <ReviewEntry inst={inst} db={db} kind={k} r={open} check={k === 'publications' ? checks.data?.[open.id] : undefined} onChecked={checks.reload} onClose={() => { setOpen(null); refresh(); }} onDone={() => { setOpen(null); refresh(); }} />}
       {openProfile && q && <ReviewProfile inst={inst} change={openProfile} faculty={byId.get(openProfile.facultyId)} current={q.currentProfiles[openProfile.facultyId] ?? null} onClose={() => { setOpenProfile(null); refresh(); }} onDone={() => { setOpenProfile(null); refresh(); }} />}
     </>
   );
@@ -168,7 +206,7 @@ function useStartReview(path: string, r: { status: Status; history: HistoryItem[
   return live;
 }
 
-function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: string; name: string }; db: DB; kind: EntityKind; r: AnyRecord; onClose: () => void; onDone: () => void }) {
+function ReviewEntry({ inst, db, kind, r, check, onChecked, onClose, onDone }: { inst: { id: string; name: string }; db: DB; kind: EntityKind; r: AnyRecord; check?: PublicationCheck; onChecked?: () => void; onClose: () => void; onDone: () => void }) {
   const cfg = ENTITIES[kind];
   const owner = db.faculty.find((f) => f.id === r.facultyId);
   const [sanction, setSanction] = useState(kind === 'seedMoney' ? (r as SeedMoney).requestedAmount : 0);
@@ -183,6 +221,7 @@ function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: strin
         {cfg.details(r).map(([key, v]) => <div key={key} style={{ display: 'contents' }}><dt>{key}</dt><dd>{v}</dd></div>)}
         {customFieldsOf(db.settings, kind).map((f) => <div key={`c-${f.id}`} style={{ display: 'contents' }}><dt>{f.label}</dt><dd>{customText(f, r.custom?.[f.id]) || <span className="muted">—</span>}</dd></div>)}
       </dl>
+      {kind === 'publications' && <AutomaticCheck id={r.id} check={check} onChecked={onChecked} />}
       <Conversation history={live.history} />
       {isAwaitingOffice(r.status) && (
         <div className="panel" style={{ marginTop: 12 }}>
@@ -195,6 +234,33 @@ function ReviewEntry({ inst, db, kind, r, onClose, onDone }: { inst: { id: strin
       )}
       {kind === 'grants' && r.status === 'Approved' && <GrantOutcome path={`${base}/grants/${encodeURIComponent(r.id)}/outcome`} g={r as Grant} onDone={onDone} />}
     </Modal>
+  );
+}
+
+/** What Crossref and OpenAlex say about a publication, check by check, with a way to check again (2026-12-14). */
+function AutomaticCheck({ id, check, onChecked }: { id: string; check?: PublicationCheck; onChecked?: () => void }) {
+  const [c, setC] = useState<PublicationCheck | undefined>(check);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => setC(check), [check]);
+  const again = async () => {
+    setBusy(true); setError('');
+    try { const res = await adminApi<Omit<PublicationCheck, 'current' | 'checkedAt'>>('POST', `/office/approvals/publications/${encodeURIComponent(id)}/check`); setC({ ...res, current: true, checkedAt: new Date().toISOString() }); onChecked?.(); }
+    catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  const mark = (ok: boolean | null) => (ok === true ? <span className="ok" aria-label="passed">✓</span> : ok === false ? <span className="no" aria-label="failed">✗</span> : <span className="unk" aria-label="not confirmed">?</span>);
+  return (
+    <div className="panel" style={{ marginTop: 12 }}>
+      <h3 className="panel-title">Automatic check {c && <span className={`badge ${CHECK_BADGE[c.status]}`} style={{ marginLeft: 8 }}>{c.current ? CHECK_LABEL[c.status] : 'Out of date'}</span>}</h3>
+      {error && <Alert kind="error">{error}</Alert>}
+      {!c ? <p className="muted">Not checked yet. Checks run a few seconds after submission.</p> : (
+        <>
+          <ul className="check-list">{c.checks.map((x) => <li key={x.name}>{mark(x.ok)}<b>{x.name}</b><span>{x.detail}</span></li>)}</ul>
+          <p className="note" style={{ margin: 0 }}>Checked {fmtDate(c.checkedAt)} against {c.found?.sources?.join(' and ') || 'Crossref and OpenAlex'}{c.current ? '' : '. The entry changed after this check: check again'}. Indexing (Scopus, Web of Science) is not checked.</p>
+        </>
+      )}
+      <div className="btn-row"><button className="btn secondary sm" disabled={busy} onClick={again}>{busy ? 'Checking…' : 'Check again'}</button></div>
+    </div>
   );
 }
 

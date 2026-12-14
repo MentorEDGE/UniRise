@@ -2729,3 +2729,16 @@ fieldset { min-width: 0; }                       /* a fieldset otherwise grows t
 .photo-view img { max-width: min(92vw, 1100px); max-height: 80vh; border-radius: 10px; box-shadow: 0 10px 40px rgb(0 0 0 / .5); }
 .gp-cell { display: grid; gap: 4px; min-width: 96px; }
 .gp-cell .gp-compact { min-width: 0; }
+
+/* Filling a publication in from its DOI (2026-12-14) */
+.doi-row { display: flex; gap: 8px; align-items: center; }
+.doi-row > input, .doi-row > .input { flex: 1; min-width: 0; }
+.doi-row .btn { white-space: nowrap; }
+.doi-start { margin-bottom: 14px; padding: 12px 14px; border: 1px dashed var(--border); border-radius: 10px; }
+.doi-start .note { margin: 6px 0 0; }
+.check-list { list-style: none; padding: 0; margin: 8px 0; }
+.check-list li { display: grid; grid-template-columns: 22px 190px 1fr; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 14px; }
+.check-list .ok { color: var(--success); font-weight: 700; }
+.check-list .no { color: var(--destructive); font-weight: 700; }
+.check-list .unk { color: var(--muted-fg); font-weight: 700; }
+@media (max-width: 640px) { .check-list li { grid-template-columns: 22px 1fr; } .check-list li > span:last-child { grid-column: 2; } }

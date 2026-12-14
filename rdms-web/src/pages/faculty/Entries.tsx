@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router-dom';
 import type { ReactNode } from 'react';
-import { Field, FileName, Input, NumberInput, PageTitle, Panel, Select, TextArea, YesNo } from '../../components/ui';
-import { getDB, useStore } from '../../lib/store';
+import { Alert, Field, FileName, Input, NumberInput, PageTitle, Panel, Select, TextArea, YesNo } from '../../components/ui';
+import { publicationFromDoi } from '../../lib/doi';
+import type { DoiFound } from '../../lib/doi';
+import { adminApi, getDB, useStore } from '../../lib/store';
 import {
   AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCT_ROLES, CONDUCTED, CONF_PARTICIPATION, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, INDUSTRY_SECTORS, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, wordCount, FDP_ROLES, FUNDING, GRANT_UNITS, INDEXING, LEVELS, MODES, MONTHS,
   PUB_TYPES, QUARTILES, FIELD_LIMITS, daysInclusive } from '../../lib/types';
@@ -60,14 +62,40 @@ export function PublicationEntry() {
     if (submit && limitsOf(getDB().settings).pdfRequired && r.entryType !== 'Book' && !r.pdfName) errs.pdf = 'Upload the full text before submitting (optional for books).';
     return errs;
   });
+  // Filling the form in from the DOI, from Crossref and OpenAlex (2026-12-14).
+  const [doiNote, setDoiNote] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [doiBusy, setDoiBusy] = useState(false);
   if (e.blocked) return <BlockedEntry msg={e.blocked} />;
   const { rec: r, update: u, errors: x } = e;
   const t = r.entryType;
+  const fillFromDoi = async () => {
+    if (!r.doi.trim()) { setDoiNote({ kind: 'error', text: 'Enter the DOI first, for example 10.1038/nature14539.' }); return; }
+    setDoiBusy(true); setDoiNote(null);
+    try {
+      const f = await adminApi<DoiFound>('GET', `/doi-lookup?doi=${encodeURIComponent(r.doi.trim())}`);
+      if (!f.found) { setDoiNote({ kind: 'error', text: 'Crossref and OpenAlex don’t know this DOI. Check it for typing mistakes, or fill in the form yourself.' }); return; }
+      const { patch, filled, selfFound } = publicationFromDoi(f, r, selfAuthor(r.facultyId), getDB(), e.isNew, thisYear());
+      u(patch);
+      setDoiNote(selfFound
+        ? { kind: 'success', text: `Filled in from ${(f.sources ?? []).join(' and ')}: ${filled.join(', ')}. Check the details, then add indexing and the full text.` }
+        : { kind: 'error', text: `Filled in ${filled.join(', ')}, but you are not among the authors registered for this DOI, so you were added first. Check the DOI, or move yourself to your place in the author list.` });
+    } catch (err) { setDoiNote({ kind: 'error', text: (err as Error).message }); } finally { setDoiBusy(false); }
+  };
+  const doiButton = (label: string) => <button type="button" className="btn sm secondary" disabled={doiBusy} onClick={fillFromDoi}>{doiBusy ? 'Looking up…' : label}</button>;
   return (
     <>
       <PageTitle sub={SUB}>{e.isNew ? 'Add Publication' : `Edit Publication ${e.rec.id}`}</PageTitle>
       {e.banner}
       <Panel title="Basic Details" size="wide">
+        {doiNote && <Alert kind={doiNote.kind}>{doiNote.text}</Alert>}
+        {e.isNew && !t && (
+          <div className="doi-start">
+            <Field label="Have a DOI? Fill in the form from it" hint="Paste the DOI or its doi.org link. The details come from Crossref and OpenAlex, and you can change them.">
+              <div className="doi-row"><Input value={r.doi} onChange={(v) => u({ doi: v })} placeholder="10.1038/nature14539" />{doiButton('Fill in')}</div>
+            </Field>
+            <p className="note">No DOI? Choose what you are adding below and fill in the form.</p>
+          </div>
+        )}
         {e.isNew && (
           <fieldset className="type-pick">
             <legend>What are you adding?{x.entryType && <span className="err"> {x.entryType}</span>}</legend>
@@ -85,7 +113,7 @@ export function PublicationEntry() {
           {!e.isNew && <Field label="Entry Type"><Select value={t} onChange={() => {}} options={PUB_TYPES} disabled /></Field>}
           {t && <>
             <Field label="Category"><Select value={r.category} onChange={(v) => u({ category: v })} options={withCurrent(listOf(getDB().settings, 'publicationCategories'), r.category)} /></Field>
-            <Field label="DOI/Webpage Link" required={t === 'Journal Article'} error={x.doi}><Input value={r.doi} onChange={(v) => u({ doi: v })} placeholder="https://doi.org/…" /></Field>
+            <Field label="DOI/Webpage Link" required={t === 'Journal Article'} error={x.doi} className="span2"><div className="doi-row"><Input value={r.doi} onChange={(v) => u({ doi: v })} placeholder="https://doi.org/…" />{doiButton('Fill in from DOI')}</div></Field>
             <Field label="Publication Id"><input type="text" readOnly value={r.id || 'Generated on save'} /></Field>
             <Field label="Title" required error={x.title} className="span2"><TextArea value={r.title} onChange={(v) => u({ title: v })} /></Field>
             <Field label="ERF Related?" hint="(Environmental Research Fund)"><YesNo value={r.erfRelated} onChange={(v) => u({ erfRelated: v })} /></Field>

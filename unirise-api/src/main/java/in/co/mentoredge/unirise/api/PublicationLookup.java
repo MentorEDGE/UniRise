@@ -1,0 +1,201 @@
+package in.co.mentoredge.unirise.api;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Service;
+
+/**
+ * A published paper's details from its DOI (2026-12-14), from two free public sources: Crossref (the DOI registry:
+ * title, journal, ISSN, date, authors) and OpenAlex (each author's ORCID and institution, open access). Only the DOI is
+ * sent, to these two fixed addresses; no personal data. Results are kept for a day so a form and a check of the same
+ * paper ask once.
+ */
+@Service
+public class PublicationLookup {
+	/** A DOI as registered: "10.", a 4-9 digit prefix, "/", then any non-space characters. */
+	static final Pattern DOI = Pattern.compile("^10\\.\\d{4,9}/\\S{1,200}$");
+	static final String CROSSREF = "https://api.crossref.org/works/", OPENALEX = "https://api.openalex.org/works/doi:";
+	private static final Duration KEEP = Duration.ofHours(24);
+	private static final int MAX_CACHED = 2000;
+
+	/** Fetches a URL: the body, or null when the source has no such DOI (404). Throws when the source can't be reached. */
+	public interface Fetcher { String get(String url) throws IOException; }
+
+	public record Author(String name, String given, String family, String orcid, List<String> institutions, String country) {}
+	/** What the sources say about a DOI. entryType uses the website's names (Journal Article, Conference Paper, ...). */
+	public record Found(String doi, String entryType, String title, String venue, List<String> issns, Integer year, Integer month,
+		List<Author> authors, Boolean openAccess, String publisher, List<String> sources) {}
+
+	/** Neither source could be reached (network, timeout, outage): the paper is not known to be missing. */
+	public static class Unavailable extends RuntimeException { Unavailable(String m) { super(m); } }
+
+	private static final JsonMapper JSON = JsonMapper.builder().build();
+	private final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(5)).callTimeout(Duration.ofSeconds(12)).followRedirects(false).build();
+	private final String userAgent, openAlexKey;
+	private volatile Fetcher fetcher = this::fetch;
+	private final Map<String, Object[]> cache = java.util.Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
+		@Override protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) { return size() > MAX_CACHED; }
+	});
+
+	public PublicationLookup(@Value("${app.lookup.mailto:}") String mailto, @Value("${app.lookup.openalex-key:}") String openAlexKey,
+		@Value("${app.lookup.enabled:true}") boolean enabled) {
+		// Crossref asks automated clients to say who they are; a contact address is added only when the operator sets one.
+		this.userAgent = "UniRise/1.0 (research information management)" + (mailto.isBlank() ? "" : " mailto:" + mailto.trim());
+		this.openAlexKey = openAlexKey.trim();
+		if (!enabled) this.fetcher = url -> { throw new IOException("Publication look-ups are switched off."); }; // tests: never the internet
+	}
+
+	/** For tests: answers from canned responses instead of the internet. */
+	public void useFetcher(Fetcher f) { this.fetcher = f; cache.clear(); }
+
+	/** The DOI in its plain form (10.xxxx/...), lower-case, from a DOI, a doi: label or a doi.org link; "" when it isn't one. */
+	public static String normalize(String raw) {
+		String s = raw == null ? "" : raw.trim();
+		s = s.replaceFirst("(?i)^https?://(dx\\.)?doi\\.org/", "").replaceFirst("(?i)^doi:\\s*", "");
+		s = java.net.URLDecoder.decode(s.replace("+", "%2B"), StandardCharsets.UTF_8).trim().toLowerCase();
+		return DOI.matcher(s).matches() ? s : "";
+	}
+
+	/** The paper, empty when neither source knows the DOI. Throws Unavailable when the sources could not be asked. */
+	public Optional<Found> lookup(String doi) {
+		String d = normalize(doi);
+		if (d.isEmpty()) return Optional.empty();
+		Object[] hit = cache.get(d);
+		if (hit != null && Instant.now().isBefore((Instant) hit[0])) return Optional.ofNullable((Found) hit[1]);
+		String enc = URLEncoder.encode(d, StandardCharsets.UTF_8);
+		JsonNode cr = null, oa = null;
+		int failed = 0;
+		try { cr = parse(fetcher.get(CROSSREF + enc)); } catch (IOException e) { failed++; }
+		try { oa = parse(fetcher.get(OPENALEX + enc + (openAlexKey.isEmpty() ? "" : "?api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8)))); } catch (IOException e) { failed++; }
+		if (failed == 2 || (failed == 1 && cr == null && oa == null)) throw new Unavailable("Crossref and OpenAlex could not be reached. Try again later.");
+		Found f = merge(d, cr == null ? null : cr.path("message"), oa);
+		cache.put(d, new Object[] { Instant.now().plus(KEEP), f });
+		return Optional.ofNullable(f);
+	}
+
+	private String fetch(String url) throws IOException {
+		Request req = new Request.Builder().url(url).header("User-Agent", userAgent).header("Accept", "application/json").get().build();
+		try (Response res = http.newCall(req).execute()) {
+			if (res.code() == 404) return null;
+			if (!res.isSuccessful() || res.body() == null) throw new IOException("HTTP " + res.code());
+			if (res.body().contentLength() > 4_000_000L) throw new IOException("Response too large");
+			String body = res.body().string();
+			if (body.length() > 4_000_000) throw new IOException("Response too large");
+			return body;
+		}
+	}
+
+	private static JsonNode parse(String body) throws IOException {
+		if (body == null) return null;
+		try { return JSON.readTree(body); } catch (tools.jackson.core.JacksonException e) { throw new IOException("Unreadable response", e); }
+	}
+
+	/** One record from both sources: Crossref for the bibliographic details, OpenAlex for ORCID and institutions. */
+	static Found merge(String doi, JsonNode cr, JsonNode oa) {
+		boolean hasCr = cr != null && !cr.isMissingNode() && cr.isObject(), hasOa = oa != null && oa.isObject() && oa.has("id");
+		if (!hasCr && !hasOa) return null;
+		List<String> sources = new ArrayList<>();
+		if (hasCr) sources.add("Crossref");
+		if (hasOa) sources.add("OpenAlex");
+		String title = hasCr ? clean(first(cr.path("title"))) : "";
+		if (title.isEmpty() && hasOa) title = clean(oa.path("title").asString(""));
+		String venue = hasCr ? clean(first(cr.path("container-title"))) : "";
+		JsonNode src = hasOa ? oa.path("primary_location").path("source") : null;
+		if (venue.isEmpty() && src != null) venue = clean(src.path("display_name").asString(""));
+		LinkedHashSet<String> issns = new LinkedHashSet<>();
+		if (hasCr) for (JsonNode n : cr.path("ISSN")) issns.add(issn(n.asString()));
+		if (src != null) for (JsonNode n : src.path("issn")) issns.add(issn(n.asString()));
+		issns.remove("");
+		Integer year = null, month = null;
+		if (hasCr) for (String k : List.of("published-print", "published-online", "issued", "published")) {
+			JsonNode parts = cr.path(k).path("date-parts").path(0);
+			if (parts.isArray() && parts.size() > 0 && parts.get(0).isInt()) { year = parts.get(0).asInt(); month = parts.size() > 1 && parts.get(1).isInt() ? parts.get(1).asInt() : null; break; }
+		}
+		if (year == null && hasOa && oa.path("publication_year").isInt()) year = oa.path("publication_year").asInt();
+		String type = hasCr ? cr.path("type").asString("") : "";
+		String entryType = switch (type) {
+			case "journal-article" -> "Journal Article";
+			case "proceedings-article" -> "Conference Paper";
+			case "book-chapter" -> "Book Chapter";
+			case "book", "monograph", "edited-book", "reference-book" -> "Book";
+			case "report" -> "Technical Report";
+			default -> hasOa ? switch (oa.path("type").asString("")) { case "article" -> "Journal Article"; case "book-chapter" -> "Book Chapter"; case "book" -> "Book"; case "report" -> "Technical Report"; default -> null; } : null;
+		};
+		List<Author> authors = authors(hasCr ? cr.path("author") : null, hasOa ? oa.path("authorships") : null);
+		Boolean open = hasOa && oa.path("open_access").has("is_oa") ? oa.path("open_access").path("is_oa").asBoolean() : null;
+		String publisher = hasCr ? clean(cr.path("publisher").asString("")) : "";
+		return new Found(doi, entryType, title, venue, new ArrayList<>(issns), year, month, authors, open, publisher, sources);
+	}
+
+	/** Authors in order: names from Crossref (or OpenAlex), ORCID and institutions from OpenAlex, matched by position and surname. */
+	private static List<Author> authors(JsonNode cr, JsonNode oa) {
+		List<Author> out = new ArrayList<>();
+		List<JsonNode> oaList = new ArrayList<>();
+		if (oa != null) oa.forEach(oaList::add);
+		int n = cr != null && cr.size() > 0 ? cr.size() : oaList.size();
+		for (int i = 0; i < Math.min(n, 100); i++) {
+			String given = "", family = "", name = "", orcid = "";
+			List<String> inst = new ArrayList<>();
+			String country = "";
+			if (cr != null && cr.size() > 0) {
+				JsonNode a = cr.get(i);
+				given = clean(a.path("given").asString(""));
+				family = clean(a.path("family").asString(a.path("name").asString("")));
+				name = (given + " " + family).trim();
+				orcid = orcid(a.path("ORCID").asString(""));
+				for (JsonNode af : a.path("affiliation")) { String s = clean(af.path("name").asString("")); if (!s.isEmpty()) inst.add(s); }
+			}
+			JsonNode o = i < oaList.size() ? oaList.get(i) : null;
+			if (o != null && !family.isEmpty() && !Checks.norm(o.path("author").path("display_name").asString("")).contains(Checks.norm(family))) o = byName(oaList, family);
+			if (o != null) {
+				if (name.isEmpty()) { name = clean(o.path("author").path("display_name").asString("")); family = name.contains(" ") ? name.substring(name.lastIndexOf(' ') + 1) : name; given = name.contains(" ") ? name.substring(0, name.lastIndexOf(' ')) : ""; }
+				if (orcid.isEmpty()) orcid = orcid(o.path("author").path("orcid").asString(""));
+				for (JsonNode in : o.path("institutions")) {
+					String s = clean(in.path("display_name").asString(""));
+					if (!s.isEmpty() && !inst.contains(s)) inst.add(s);
+					if (country.isEmpty()) country = in.path("country_code").asString("");
+				}
+				for (JsonNode raw : o.path("raw_affiliation_strings")) { String s = clean(raw.asString("")); if (!s.isEmpty() && !inst.contains(s) && inst.size() < 8) inst.add(s); }
+			}
+			if (!name.isEmpty()) out.add(new Author(name, given, family, orcid, inst, country));
+		}
+		return out;
+	}
+
+	private static JsonNode byName(List<JsonNode> oa, String family) {
+		String f = Checks.norm(family);
+		return oa.stream().filter(o -> Checks.norm(o.path("author").path("display_name").asString("")).contains(f)).findFirst().orElse(null);
+	}
+
+	private static String first(JsonNode arr) { return arr.isArray() && arr.size() > 0 ? arr.get(0).asString("") : arr.asString(""); }
+	/** Text without markup (Crossref titles may carry <i>, <sub> and the like) and with single spaces. */
+	static String clean(String s) { return s.replaceAll("<[^>]{1,40}>", "").replaceAll("\\s+", " ").trim(); }
+	/** An ISSN as the website keeps it: 8 characters, no hyphen. */
+	static String issn(String s) { String x = s.replaceAll("[^0-9Xx]", "").toUpperCase(); return x.length() == 8 ? x : ""; }
+	static String orcid(String s) { var m = Pattern.compile("(\\d{4}-\\d{4}-\\d{4}-\\d{3}[\\dX])").matcher(s); return m.find() ? m.group(1) : ""; }
+
+	/** Shared text comparisons for lookups and checks. */
+	static final class Checks {
+		/** Lower-case letters and digits only, single-spaced, accents removed. */
+		static String norm(String s) {
+			String x = java.text.Normalizer.normalize(s == null ? "" : s, java.text.Normalizer.Form.NFD).replaceAll("\\p{M}", "");
+			return x.toLowerCase().replaceAll("[^a-z0-9]+", " ").trim();
+		}
+	}
+}
