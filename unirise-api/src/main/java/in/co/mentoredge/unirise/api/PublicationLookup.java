@@ -40,14 +40,26 @@ public class PublicationLookup {
 	public record Author(String name, String given, String family, String orcid, List<String> institutions, String country) {}
 	/** What the sources say about a DOI. entryType uses the website's names (Journal Article, Conference Paper, ...). */
 	public record Found(String doi, String entryType, String title, String venue, List<String> issns, Integer year, Integer month,
-		List<Author> authors, Boolean openAccess, String publisher, List<String> sources) {}
+		List<Author> authors, Boolean openAccess, String publisher, List<String> sources, Event event) {}
+	/** The conference a proceedings paper was presented at, as Crossref registers it (dates as yyyy-mm-dd; any part may be empty). */
+	public record Event(String name, String place, String from, String to) {
+		static final Event NONE = new Event("", "", "", "");
+	}
+	/** One of a researcher's works as OpenAlex lists it under their ORCID. */
+	public record Work(String doi, String title, Integer year, String entryType, String venue) {}
 
 	/** Neither source could be reached (network, timeout, outage): the paper is not known to be missing. */
 	public static class Unavailable extends RuntimeException { Unavailable(String m) { super(m); } }
 
 	private static final JsonMapper JSON = JsonMapper.builder().build();
 	private final OkHttpClient http = new OkHttpClient.Builder().connectTimeout(Duration.ofSeconds(5)).callTimeout(Duration.ofSeconds(12)).followRedirects(false).build();
+	/** A researcher's list of works takes OpenAlex several seconds (measured 5-10 s for 100-200 works, 2026-12-15). */
+	private final OkHttpClient slowHttp = http.newBuilder().callTimeout(Duration.ofSeconds(30)).build();
 	private final String userAgent, openAlexKey;
+	private final boolean enabled;
+
+	/** False in tests and where look-ups are switched off. */
+	public boolean enabled() { return enabled; }
 	private volatile Fetcher fetcher = this::fetch;
 	private final Map<String, Object[]> cache = java.util.Collections.synchronizedMap(new LinkedHashMap<>(256, 0.75f, true) {
 		@Override protected boolean removeEldestEntry(Map.Entry<String, Object[]> e) { return size() > MAX_CACHED; }
@@ -58,6 +70,7 @@ public class PublicationLookup {
 		// Crossref asks automated clients to say who they are; a contact address is added only when the operator sets one.
 		this.userAgent = "UniRise/1.0 (research information management)" + (mailto.isBlank() ? "" : " mailto:" + mailto.trim());
 		this.openAlexKey = openAlexKey.trim();
+		this.enabled = enabled;
 		if (!enabled) this.fetcher = url -> { throw new IOException("Publication look-ups are switched off."); }; // tests: never the internet
 	}
 
@@ -91,7 +104,7 @@ public class PublicationLookup {
 
 	private String fetch(String url) throws IOException {
 		Request req = new Request.Builder().url(url).header("User-Agent", userAgent).header("Accept", "application/json").get().build();
-		try (Response res = http.newCall(req).execute()) {
+		try (Response res = (url.contains("/works?") ? slowHttp : http).newCall(req).execute()) {
 			if (res.code() == 404) return null;
 			if (!res.isSuccessful() || res.body() == null) throw new IOException("HTTP " + res.code());
 			if (res.body().contentLength() > 4_000_000L) throw new IOException("Response too large");
@@ -129,18 +142,17 @@ public class PublicationLookup {
 		}
 		if (year == null && hasOa && oa.path("publication_year").isInt()) year = oa.path("publication_year").asInt();
 		String type = hasCr ? cr.path("type").asString("") : "";
-		String entryType = switch (type) {
-			case "journal-article" -> "Journal Article";
-			case "proceedings-article" -> "Conference Paper";
-			case "book-chapter" -> "Book Chapter";
-			case "book", "monograph", "edited-book", "reference-book" -> "Book";
-			case "report" -> "Technical Report";
-			default -> hasOa ? switch (oa.path("type").asString("")) { case "article" -> "Journal Article"; case "book-chapter" -> "Book Chapter"; case "book" -> "Book"; case "report" -> "Technical Report"; default -> null; } : null;
-		};
+		String entryType = typeOf(type);
+		if (entryType == null && hasOa) entryType = switch (oa.path("type").asString("")) { case "article" -> "Journal Article"; case "book-chapter" -> "Book Chapter"; case "book" -> "Book"; case "report" -> "Technical Report"; default -> null; };
 		List<Author> authors = authors(hasCr ? cr.path("author") : null, hasOa ? oa.path("authorships") : null);
 		Boolean open = hasOa && oa.path("open_access").has("is_oa") ? oa.path("open_access").path("is_oa").asBoolean() : null;
 		String publisher = hasCr ? clean(cr.path("publisher").asString("")) : "";
-		return new Found(doi, entryType, title, venue, new ArrayList<>(issns), year, month, authors, open, publisher, sources);
+		Event event = Event.NONE;
+		if (hasCr && cr.path("event").isObject()) {
+			JsonNode e = cr.path("event");
+			event = new Event(clean(e.path("name").asString("")), clean(e.path("location").asString("")), date(e.path("start")), date(e.path("end")));
+		}
+		return new Found(doi, entryType, title, venue, new ArrayList<>(issns), year, month, authors, open, publisher, sources, event);
 	}
 
 	/** Authors in order: names from Crossref (or OpenAlex), ORCID and institutions from OpenAlex, matched by position and surname. */
@@ -174,6 +186,49 @@ public class PublicationLookup {
 				for (JsonNode raw : o.path("raw_affiliation_strings")) { String s = clean(raw.asString("")); if (!s.isEmpty() && !inst.contains(s) && inst.size() < 8) inst.add(s); }
 			}
 			if (!name.isEmpty()) out.add(new Author(name, given, family, orcid, inst, country));
+		}
+		return out;
+	}
+
+	/** A full date (yyyy-mm-dd) from Crossref date-parts; "" unless year, month and day are all there and real. */
+	static String date(JsonNode d) {
+		JsonNode p = d.path("date-parts").path(0);
+		if (!p.isArray() || p.size() < 3 || !p.get(0).isInt() || !p.get(1).isInt() || !p.get(2).isInt()) return "";
+		try { return java.time.LocalDate.of(p.get(0).asInt(), p.get(1).asInt(), p.get(2).asInt()).toString(); } catch (java.time.DateTimeException e) { return ""; }
+	}
+
+	/** The website's entry type from a Crossref type name (journal-article, proceedings-article, ...); null when it has none. */
+	static String typeOf(String crossrefType) {
+		return switch (crossrefType) {
+			case "journal-article" -> "Journal Article";
+			case "proceedings-article" -> "Conference Paper";
+			case "book-chapter" -> "Book Chapter";
+			case "book", "monograph", "edited-book", "reference-book" -> "Book";
+			case "report" -> "Technical Report";
+			default -> null;
+		};
+	}
+
+	/**
+	 * A researcher's works with a DOI, newest first, as OpenAlex lists them under their ORCID (the latest 100). Only the
+	 * ORCID is sent. Throws Unavailable when OpenAlex can't be reached.
+	 */
+	public List<Work> worksByOrcid(String orcidId) {
+		String id = orcid(orcidId == null ? "" : orcidId);
+		if (id.isEmpty()) return List.of();
+		String url = "https://api.openalex.org/works?filter=author.orcid:" + id + ",has_doi:true&per-page=100&sort=publication_year:desc"
+			+ "&select=doi,title,publication_year,type,primary_location" + (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
+		JsonNode res;
+		try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("OpenAlex could not be reached. Try again later."); }
+		List<Work> out = new ArrayList<>();
+		if (res == null) return out;
+		for (JsonNode w : res.path("results")) {
+			String doi = normalize(w.path("doi").asString(""));
+			if (doi.isEmpty()) continue;
+			String type = typeOf(w.path("type_crossref").asString(""));
+			if (type == null) type = switch (w.path("type").asString("")) { case "article" -> "Journal Article"; case "book-chapter" -> "Book Chapter"; case "book" -> "Book"; case "report" -> "Technical Report"; default -> null; };
+			Integer year = w.path("publication_year").isInt() ? w.path("publication_year").asInt() : null;
+			out.add(new Work(doi, clean(w.path("title").asString("")), year, type, clean(w.path("primary_location").path("source").path("display_name").asString(""))));
 		}
 		return out;
 	}

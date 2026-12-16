@@ -6,8 +6,8 @@ import type { Actor } from './domain';
 import { REPORTS, runReport } from './reports';
 import { naacTables, nirfTables } from './accreditation';
 import { createSeed, placeholderName } from './seed';
-import { publicationFromDoi, samePerson } from './doi';
-import { boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, yearsProblem } from './types';
+import { conferenceFromDoi, normalizeDoi, publicationFromDoi, samePerson } from './doi';
+import { boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, isAutoVerified, statusLabel, yearsProblem } from './types';
 import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
 const createSeedXyz = () => DEMO_INSTITUTIONS.find((d) => d.inst.slug === 'xyz')!.seed;
@@ -577,7 +577,8 @@ describe('filling a publication in from its DOI (2026-12-14)', () => {
   it('recognises the faculty member and colleagues among the authors', () => {
     expect(samePerson({ name: 'R. K. Sharma' }, { name: 'Rajesh Kumar Sharma' })).toBe(true);
     expect(samePerson({ name: 'Anita Sharma' }, { name: 'Rajesh Sharma' })).toBe(false);
-    expect(samePerson({ name: 'Someone', orcid: '0000-0002-1825-0097' }, { name: 'Other', orcid: '0000-0002-1825-0097' })).toBe(true);
+    expect(samePerson({ name: 'P. Nair', orcid: '0000-0002-1825-0097' }, { name: 'Priya Nair', orcid: '0000-0002-1825-0097' })).toBe(true);
+    expect(samePerson({ name: 'Someone', orcid: '0000-0002-1825-0097' }, { name: 'Other', orcid: '0000-0002-1825-0097' })).toBe(false); // an ORCID alone is not enough (2026-12-15)
     const me = db.faculty.find((f) => f.id === 'EMP1001')!, colleague = db.faculty.find((f) => f.id === 'EMP1002')!;
     const self = { kind: 'Faculty' as const, code: me.id, name: `${me.title} ${me.name}`, institution: db.settings.institutionName, department: me.department, email: me.email };
     const r = db.publications.find((p) => p.facultyId === 'EMP1001')!;
@@ -596,3 +597,28 @@ describe('filling a publication in from its DOI (2026-12-14)', () => {
   });
 });
 
+
+describe('automatic checks: conference papers and Verified publications (2026-12-15)', () => {
+  it('reads DOIs as the API does', () => {
+    expect(normalizeDoi('https://doi.org/10.1109/ICC.2024.1234')).toBe('10.1109/icc.2024.1234');
+    expect(normalizeDoi('doi: 10.1038/nature14539')).toBe('10.1038/nature14539');
+    expect(normalizeDoi('https://example.com/paper')).toBe('');
+  });
+  it('fills a conference entry in from the event Crossref registers', () => {
+    const f = { found: true, doi: '10.5555/c', title: 'Edge sensing', venue: 'Proceedings of ICFS', event: { name: 'Intl Conf on Field Sensing', place: 'Lyon, France', from: '2025-08-10', to: '2025-08-12' } };
+    const { patch } = conferenceFromDoi(f, '2026-12-15');
+    expect(patch).toMatchObject({ doi: 'https://doi.org/10.5555/c', paperTitle: 'Edge sensing', conferenceName: 'Intl Conf on Field Sensing', venue: 'Lyon', country: 'France', level: 'International', fromDate: '2025-08-10', toDate: '2025-08-12' });
+    // no event registered: the proceedings name, no dates; dates in the future are left out
+    expect(conferenceFromDoi({ ...f, event: null }, '2026-12-15').patch).toMatchObject({ conferenceName: 'Proceedings of ICFS' });
+    expect(conferenceFromDoi(f, '2025-01-01').patch.fromDate).toBeUndefined();
+  });
+  it('shows a publication accepted by its check as Verified, and an Office approval as Approved', () => {
+    const at = '2026-12-15T10:00:00Z';
+    const verified = { status: 'Approved' as const, history: [{ at, by: 'F', action: 'Submitted' }, { at, by: 'Automatic check (Crossref, OpenAlex)', action: 'Verified' }] };
+    const approved = { status: 'Approved' as const, history: [{ at, by: 'F', action: 'Submitted' }, { at, by: 'Office', action: 'Approved' }] };
+    expect(isAutoVerified(verified)).toBe(true);
+    expect(statusLabel(verified)).toBe('Verified');
+    expect(statusLabel(approved)).toBe('Approved');
+    expect(rules.managementHistory(verified.history).map((h) => h.action)).toEqual(['Verified']);
+  });
+});

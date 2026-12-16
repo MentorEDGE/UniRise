@@ -75,10 +75,10 @@ public class DataSlice {
 			"joiningDate", "", "orcid", "", "scopusId", "", "active", true);
 	}
 
-	/** What management sees of a record's history: creation, the final approval and funding outcomes, never a remark. */
+	/** What management sees of a record's history: creation, the final approval (or automatic verification) and funding outcomes, never a remark. */
 	static List<Object> managementHistory(List<Object> h) {
 		Object approved = null;
-		for (Object x : h) if ("Approved".equals(Json.obj(x).get("action"))) approved = x;
+		for (Object x : h) if ("Approved".equals(Json.obj(x).get("action")) || Records.VERIFIED_ACTION.equals(Json.obj(x).get("action"))) approved = x; // by the Office, or verified automatically
 		List<Object> out = new ArrayList<>();
 		boolean created = false;
 		for (Object x : h) {

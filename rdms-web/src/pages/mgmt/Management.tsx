@@ -105,7 +105,7 @@ export function Faculty360({ facultyId: given }: { facultyId?: string }) {
       </div>}
       <Panel size="wide" title={`Records${ay === 'all' ? '' : ` in AY ${ay}`}`}>
         <Tabs value={tab} onChange={setTab} tabs={kinds.map((k) => ({ id: k, label: ENTITY_LABEL[k] }))} />
-        <DataTable rows={records} columns={listColumns(db, tab, { showOwner: false }).filter((c) => !(user?.role === 'management' && c.key === 'status')).map((c) => (c.key === 'status' ? { ...c, render: (r: AnyRecord) => <StatusBadge status={r.status} history={r.history} /> } : c))}
+        <DataTable rows={records} columns={listColumns(db, tab, { showOwner: false }).map((c) => (c.key === 'status' ? { ...c, render: (r: AnyRecord) => <StatusBadge status={r.status} history={r.history} /> } : c))}
           rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} exportName={`${f.id}_${tab}`} empty={isMgmt ? 'No records in this period.' : 'No approved records in this period.'} />
       </Panel>
       {openId && <RecordDetail kind={tab} id={openId} onClose={() => setOpenId(null)} />}

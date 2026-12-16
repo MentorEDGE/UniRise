@@ -116,5 +116,27 @@ public class DecisionMail {
 		});
 	}
 
+	/**
+	 * A reminder about a grant's end date (2026-12-15), to the faculty member who entered it and to the Office of
+	 * Research, from the institution's own verified address like every other email here. Called inside the tenant.
+	 */
+	public void grantReminder(String facultyCode, String subject, String facultyText, String officeText) {
+		if (!on()) return;
+		var faculty = db.sql("""
+			SELECT u.email, u.name FROM app_user u JOIN researcher r ON r.id = u.researcher_id
+			WHERE r.employee_id = :c AND u.role = 'faculty' AND u.status = 'active' AND coalesce(u.created_by, '') <> :demo ORDER BY u.id LIMIT 1""")
+			.param("c", facultyCode).param("demo", DEMO).query((r, n) -> new String[] { r.getString("email"), r.getString("name") }).optional();
+		var office = db.sql("SELECT email FROM app_user WHERE role = 'office' AND status = 'active' AND coalesce(created_by, '') <> :demo").param("demo", DEMO).query(String.class).list();
+		String institution = directory.bySlug(TenantContext.require()).map(t -> directory.name(t.id())).orElse("your institution");
+		long institutionId = directory.bySlug(TenantContext.require()).orElseThrow().id();
+		String link = "\n\nDetails: " + mail.siteUrl().replaceAll("/+$", "") + "/#/grants\n";
+		java.util.List<String[]> out = new java.util.ArrayList<>();
+		faculty.ifPresent(f -> out.add(new String[] { f[0], "Dear " + clean(f[1]) + ",\n\n" + facultyText + link }));
+		for (String e : office) out.add(new String[] { e, "Dear Office of Research,\n\n" + officeText + link });
+		for (String[] m : out) background.submit(() -> {
+			try { sender.send(institutionId, institution, m[0], subject, m[1]); } catch (RuntimeException e) { log.warn("Grant reminder email could not be sent: {}", e.getMessage()); }
+		});
+	}
+
 	private static String clean(String s) { return s == null ? "" : s.replaceAll("[\\p{Cntrl}]", " ").trim(); }
 }

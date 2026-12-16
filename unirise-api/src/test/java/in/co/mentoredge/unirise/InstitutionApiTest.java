@@ -473,7 +473,18 @@ class InstitutionApiTest {
 			+ "{\"author\":{\"display_name\":\"Ravi Kumar\",\"orcid\":null},\"institutions\":[{\"display_name\":\"Another University\",\"country_code\":\"IN\"}],\"raw_affiliation_strings\":[]}]}";
 		String crOther = "{\"message\":{\"type\":\"journal-article\",\"title\":[\"A completely different paper\"],\"container-title\":[\"Other Journal\"],\"ISSN\":[\"9999-9999\"],"
 			+ "\"published-print\":{\"date-parts\":[[2019]]},\"author\":[{\"given\":\"Someone\",\"family\":\"Else\"}]}}";
-		lookup.useFetcher(url -> url.contains("unirise-ok") ? (url.contains("crossref") ? crOk : oaOk) : url.contains("unirise-other") ? (url.contains("crossref") ? crOther : null) : null);
+		// 2026-12-15: a conference paper (with the event Crossref registers) and the works under an ORCID
+		String crConf = "{\"message\":{\"type\":\"proceedings-article\",\"title\":[\"Edge sensing for farms\"],\"container-title\":[\"Proceedings of ICFS 2025\"],"
+			+ "\"published-print\":{\"date-parts\":[[2025,9]]},\"author\":[{\"given\":\"F.\",\"family\":\"A\"}],"
+			+ "\"event\":{\"name\":\"International Conference on Field Sensing\",\"location\":\"Pune, India\",\"start\":{\"date-parts\":[[2025,8,10]]},\"end\":{\"date-parts\":[[2025,8,12]]}}}}";
+		String oaConf = oaOk.replace("Soil moisture sensing with low-cost probes", "Edge sensing for farms");
+		String works = "{\"results\":[{\"doi\":\"https://doi.org/10.5555/unirise-ok\",\"title\":\"Soil moisture sensing with low-cost probes\",\"publication_year\":2025,\"type\":\"article\",\"type_crossref\":\"journal-article\"},"
+			+ "{\"doi\":\"https://doi.org/10.5555/unirise-new\",\"title\":\"A paper not entered yet\",\"publication_year\":2024,\"type\":\"article\",\"type_crossref\":\"proceedings-article\",\"primary_location\":{\"source\":{\"display_name\":\"Proc. X\"}}},"
+			+ "{\"doi\":null,\"title\":\"No DOI\",\"publication_year\":2023}]}";
+		lookup.useFetcher(url -> url.contains("author.orcid:0000-0003-4975-2709") ? works
+			: url.contains("unirise-ok") || url.contains("unirise-draft") ? (url.contains("crossref") ? crOk : oaOk)
+			: url.contains("unirise-conf") ? (url.contains("crossref") ? crConf : oaConf)
+			: url.contains("unirise-other") ? (url.contains("crossref") ? crOther : null) : null);
 		Caller fac = faculty("a"), office = office();
 		// the form fills itself in from the DOI (a doi.org link works too)
 		var found = api.call("GET", "/api/doi-lookup?doi=https://doi.org/10.5555/unirise-ok", fac, null);
@@ -498,14 +509,88 @@ class InstitutionApiTest {
 		assertEquals("Review", ((Map<?, ?>) checks.get(other)).get("status"), String.valueOf(checks.get(other)));
 		assertEquals("NotFound", ((Map<?, ?>) checks.get(missing)).get("status"), String.valueOf(checks.get(missing)));
 		assertTrue(String.valueOf(checks.get(other)).contains("Not among the 1 registered authors"), String.valueOf(checks.get(other)));
-		// the Office approves the verified ones together; anything not verified is left for a manual review
+		// 2026-12-15: a verified publication is accepted automatically (shown as Verified) and reaches management;
+		// the others wait for the Office, and management doesn't see them
+		var okRec = list(data(director()), "publications").stream().filter(r -> ok.equals(r.get("id"))).findFirst().orElseThrow();
+		assertEquals("Approved", okRec.get("status"));
+		assertTrue(String.valueOf(okRec.get("history")).contains("action=Verified") && String.valueOf(okRec.get("history")).contains("Automatic check"), String.valueOf(okRec.get("history")));
+		assertFalse(list(data(director()), "publications").stream().anyMatch(r -> other.equals(r.get("id")) || missing.equals(r.get("id"))));
+		assertTrue(list(data(office), "publications").stream().anyMatch(r -> other.equals(r.get("id")) && "Submitted".equals(r.get("status"))));
+		assertTrue(api.call("GET", "/api/notifications", fac, null).body().contains("Verified: publication " + ok));
+		// nothing is left to approve in bulk: already accepted, or not verified
 		var bulk = api.call("POST", "/api/office/approvals/publications/approve-verified", office, "{\"ids\":[\"" + ok + "\",\"" + other + "\",\"" + missing + "\"]}");
-		assertEquals(200, bulk.statusCode(), bulk.body());
-		assertTrue(bulk.body().contains("\"approved\":[\"" + ok + "\"]") && bulk.body().contains("\"skipped\":[\"" + other + "\",\"" + missing + "\"]"), bulk.body());
-		assertTrue(list(data(director()), "publications").stream().anyMatch(r -> ok.equals(r.get("id"))));
-		assertFalse(list(data(director()), "publications").stream().anyMatch(r -> other.equals(r.get("id"))));
+		assertTrue(bulk.body().contains("\"approved\":[]"), bulk.body());
 		assertEquals(403, api.call("POST", "/api/office/approvals/publications/approve-verified", fac, "{\"ids\":[\"" + other + "\"]}").statusCode());
+
+		// the faculty member sees the checks of their own entries, and can check a draft before submitting it
+		var mine = api.call("GET", "/api/my/checks", fac, null);
+		assertTrue(mine.body().contains(ok) && mine.body().contains(other) && mine.body().contains("Not among the 1 registered authors"), mine.body());
+		assertFalse(api.call("GET", "/api/my/checks", faculty("b"), null).body().contains(other));
+		String draft = field(api.call("POST", "/api/records/publications", fac, pub.replace("TITLE", "Soil moisture sensing with low-cost probes").replace("DOI", "10.5555/unirise-draft").replace("\"submit\":true", "\"submit\":false")).body(), "result");
+		var draftCheck = api.call("POST", "/api/my/checks/" + draft, fac, null);
+		assertEquals(200, draftCheck.statusCode(), draftCheck.body());
+		assertTrue(draftCheck.body().contains("\"status\":\"Verified\""), draftCheck.body());
+		assertTrue(list(data(fac), "publications").stream().anyMatch(r -> draft.equals(r.get("id")) && "Draft".equals(r.get("status"))));   // a draft stays a draft
+		assertEquals(404, api.call("POST", "/api/my/checks/" + draft, faculty("b"), null).statusCode());                                       // only its own author
+		assertEquals(403, api.call("GET", "/api/my/checks", office, null).statusCode());
+
+		// conference papers with a DOI: filled in from the event and checked; they stay with the Office (claims)
+		var confFound = api.call("GET", "/api/doi-lookup?doi=10.5555/unirise-conf", fac, null).body();
+		assertTrue(confFound.contains("\"name\":\"International Conference on Field Sensing\"") && confFound.contains("\"from\":\"2025-08-10\"") && confFound.contains("\"place\":\"Pune, India\""), confFound);
+		String conf = "{\"record\":{\"participation\":\"Paper Presented\",\"conferenceName\":\"International Conference on Field Sensing\",\"paperTitle\":\"Edge sensing for farms\",\"doi\":\"DOI\","
+			+ "\"venue\":\"Pune\",\"country\":\"India\",\"level\":\"National\",\"mode\":\"Offline\",\"fromDate\":\"2025-08-10\",\"toDate\":\"2025-08-12\",\"funding\":\"Self\",\"certificateName\":\"c.pdf\"},\"submit\":true}";
+		assertEquals(400, api.call("POST", "/api/records/conferences", fac, conf.replace("DOI", "not a doi")).statusCode());
+		assertEquals(400, api.call("POST", "/api/records/conferences", fac, conf.replace("DOI", "10.5555/unirise-conf").replace("Paper Presented", "Attended")).statusCode()); // DOI only for a paper
+		String cid = field(api.call("POST", "/api/records/conferences", fac, conf.replace("DOI", "10.5555/unirise-conf")).body(), "result");
+		Map<String, Object> confChecks = Map.of();
+		for (int i = 0; i < 50 && !confChecks.containsKey(cid); i++) {
+			Thread.sleep(200);
+			confChecks = JSON.readValue(api.call("GET", "/api/office/approvals/conferences/checks", office, null).body(), Map.class);
+		}
+		assertEquals("Verified", ((Map<?, ?>) confChecks.get(cid)).get("status"), String.valueOf(confChecks.get(cid)));
+		assertTrue(list(data(office), "conferences").stream().anyMatch(r -> cid.equals(r.get("id")) && "Submitted".equals(r.get("status"))));
+		var confBulk = api.call("POST", "/api/office/approvals/conferences/approve-verified", office, "{\"ids\":[\"" + cid + "\"]}");
+		assertTrue(confBulk.body().contains("\"approved\":[\"" + cid + "\"]"), confBulk.body());
+		assertEquals(404, api.call("GET", "/api/office/approvals/grants/checks", office, null).statusCode());
+
+		// import from ORCID: what OpenAlex lists, marked as already in UniRise or not
+		var sug = api.call("GET", "/api/my/publication-suggestions", fac, null);
+		assertEquals(200, sug.statusCode(), sug.body());
+		assertTrue(sug.body().contains("\"orcid\":\"0000-0003-4975-2709\""), sug.body());
+		assertTrue(sug.body().contains("\"doi\":\"10.5555/unirise-ok\"") && sug.body().contains("\"status\":\"yours\"") && sug.body().contains("\"entryId\":\"" + ok + "\""), sug.body());
+		assertTrue(sug.body().contains("\"doi\":\"10.5555/unirise-new\"") && sug.body().contains("\"status\":\"new\"") && sug.body().contains("\"entryType\":\"Conference Paper\""), sug.body());
+		assertFalse(sug.body().contains("No DOI"), sug.body());
+		assertEquals(403, api.call("GET", "/api/my/publication-suggestions", office, null).statusCode());
 		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired in.co.mentoredge.unirise.api.GrantReminders grantReminders;
+
+	@Test
+	void grantsEndingAreRemindedOnce() throws Exception { // 2026-12-15
+		setup();
+		Caller fac = faculty("e"), office = office();
+		String grant = "{\"record\":{\"unit\":\"Indian Grant\",\"grantType\":\"Research Project\",\"enclosures\":[\"proposal.pdf\"],\"title\":\"Reminder test\",\"agency\":\"SERB\",\"appliedAmount\":100000,\"appliedDate\":\"2026-01-05\",\"durationMonths\":12,\"investigators\":[{\"kind\":\"Faculty\",\"code\":\"EMP1005\",\"name\":\"E\",\"role\":\"PI\",\"sharePct\":100}]},\"submit\":true}";
+		String gid = field(api.call("POST", "/api/records/grants", fac, grant).body(), "result");
+		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
+		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Ongoing\",\"sanctionDate\":\"2026-02-01\",\"sanctionedAmount\":90000,\"receivedAmount\":0}").statusCode());
+		// ends 1 Feb 2027 (sanction date + 12 months)
+		int[] n = new int[1];
+		java.util.function.Function<java.time.LocalDate, Integer> on = d -> { in.co.mentoredge.unirise.tenancy.TenantContext.run("abc", () -> n[0] = grantReminders.remind(d)); return n[0]; };
+		assertEquals(0, (int) on.apply(java.time.LocalDate.of(2026, 11, 1)));                  // more than 60 days before: nothing yet
+		assertTrue(on.apply(java.time.LocalDate.of(2026, 12, 15)) >= 1);                       // within 60 days
+		assertTrue(api.call("GET", "/api/notifications", fac, null).body().contains("Grant ending soon: " + gid));
+		assertTrue(api.call("GET", "/api/notifications", office, null).body().contains("Grant ending soon: " + gid));
+		on.apply(java.time.LocalDate.of(2026, 12, 20));                                         // again: not repeated
+		assertEquals(1, api.call("GET", "/api/notifications", fac, null).body().split("Grant ending soon: " + gid, -1).length - 1);
+		on.apply(java.time.LocalDate.of(2027, 2, 3));                                           // past the end date
+		assertTrue(api.call("GET", "/api/notifications", fac, null).body().contains("Grant period over: " + gid));
+		on.apply(java.time.LocalDate.of(2027, 2, 4));
+		assertEquals(1, api.call("GET", "/api/notifications", fac, null).body().split("Grant period over: " + gid, -1).length - 1);
+		// a completed grant is not reminded about
+		assertEquals(200, api.call("POST", "/api/office/approvals/grants/" + gid + "/outcome", office, "{\"outcome\":\"Completed\",\"sanctionDate\":\"2026-02-01\",\"sanctionedAmount\":90000,\"receivedAmount\":90000}").statusCode());
+		on.apply(java.time.LocalDate.of(2027, 1, 20));
+		assertEquals(1, api.call("GET", "/api/notifications", fac, null).body().split("Grant ending soon: " + gid, -1).length - 1);
 	}
 
 	@Test

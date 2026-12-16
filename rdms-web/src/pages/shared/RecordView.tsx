@@ -2,8 +2,11 @@ import { Suspense, useEffect, useMemo, useState } from 'react';
 import { lazyPart } from '../../lib/lazyPart';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DataTable, Field, Input, PageTitle, Panel, Select, Tabs } from '../../components/ui';
+import type { Column } from '../../components/ui';
+import { CHECK_BADGE, CHECK_LABEL } from '../../lib/doi';
+import type { PublicationCheck } from '../../lib/doi';
 import { ENTITIES, listColumns } from '../../lib/entities';
-import { creditedFaculty, useStore, visible } from '../../lib/store';
+import { adminApi, creditedFaculty, useStore, visible } from '../../lib/store';
 import { dateOf, forAnalysis } from '../../lib/analytics';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { STATUS_LABEL, STATUSES } from '../../lib/types';
@@ -36,7 +39,6 @@ export function RecordView({ kind }: { kind: EntityKind }) {
   const [openId, setOpenId] = useState<string | null>(null);
   // ID and date range sit under "More filters" unless one of them is in use.
   const [more, setMore] = useState(!!(empty.from || empty.to));
-  const isMgmt = user?.role === 'management';
   const set = (k: keyof typeof empty) => (v: string) => setForm({ ...form, [k]: v });
 
   const rows = useMemo(() => {
@@ -71,6 +73,21 @@ export function RecordView({ kind }: { kind: EntityKind }) {
   const match = useMemo(() => focusMatcher(kind, db), [kind, db]);
   const tableRows = focus ? rows.filter((r) => match(r, focus)) : rows;
 
+  // The Office sees each paper's automatic check (Verified, Needs a look, DOI not found) next to its status (2026-12-15).
+  const [checks, setChecks] = useState<Record<string, PublicationCheck>>({});
+  const showChecks = user?.role === 'office' && (kind === 'publications' || kind === 'conferences');
+  useEffect(() => {
+    if (!showChecks) return;
+    let live = true;
+    adminApi<Record<string, PublicationCheck>>('GET', `/office/approvals/${kind}/checks`).then((c) => { if (live) setChecks(c); }).catch(() => {});
+    return () => { live = false; };
+  }, [showChecks, kind, db]);
+  const checkOf = (id: string) => { const c = checks[id]; return c && c.current ? c : undefined; };
+  const checkColumn: Column<AnyRecord>[] = showChecks ? [{
+    key: 'check', label: 'Automatic check', value: (r) => { const c = checkOf(r.id); return c ? CHECK_LABEL[c.status] : ''; },
+    render: (r) => { const c = checkOf(r.id); return c ? <span className={`badge ${CHECK_BADGE[c.status]}`}>{CHECK_LABEL[c.status]}</span> : <span className="muted">—</span>; },
+  }] : [];
+
   const pendingMine = isFaculty ? (db[kind] as AnyRecord[]).filter((r) => r.facultyId === user!.facultyId && (r.status === 'Draft' || r.status === 'Rework')) : [];
 
   return (
@@ -81,7 +98,7 @@ export function RecordView({ kind }: { kind: EntityKind }) {
           <DataTable rows={pendingMine} columns={listColumns(db, kind, { showOwner: false })} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} pageSize={5} />
         </Panel>
       )}
-      <Panel title="Search" size="wide" actions={isFaculty ? <Link className="btn sm" to={cfg.entryPath}>+ Add {cfg.label}</Link> : undefined}>
+      <Panel title="Search" size="wide" actions={isFaculty ? <>{kind === 'publications' && <Link className="btn sm secondary" to="/publications/import">Import from ORCID</Link>}<Link className="btn sm" to={cfg.entryPath}>+ Add {cfg.label}</Link></> : undefined}>
         {isFaculty && (
           <Tabs value={scope} onChange={setScope} tabs={[
             { id: 'mine', label: `My ${cfg.plural}` },
@@ -113,9 +130,9 @@ export function RecordView({ kind }: { kind: EntityKind }) {
         ? <Suspense fallback={<div className="panel wide insights"><p className="muted">Loading map…</p></div>}><ConferenceMap rows={forAnalysis(db, kind, rows) as Conference[]} db={db} /></Suspense>
         : <RecordInsights key={kind} kind={kind} rows={forAnalysis(db, kind, rows)} db={db} focus={focus} onFocus={setFocus} />}
       <Panel size="wide">
-        <DataTable rows={tableRows} columns={listColumns(db, kind, { showOwner: !isFaculty || scope === 'all' }).filter((c) => !(isMgmt && c.key === 'status'))} rowKey={(r) => r.id}
+        <DataTable rows={tableRows} columns={[...listColumns(db, kind, { showOwner: !isFaculty || scope === 'all' }), ...checkColumn]} rowKey={(r) => r.id}
           onRowClick={(r) => setOpenId(r.id)} exportName={cfg.plural} empty={`No ${cfg.plural.toLowerCase()} match the search.`} />
-        {user?.role !== 'office' && <p className="note">{isFaculty ? 'Click a row to see the full details and the Office of Research’s comments, edit a draft or submit it for approval.' : 'Approved entries only (verified by the Office of Research). Click a row to see the full details.'}</p>}
+        {user?.role !== 'office' && <p className="note">{isFaculty ? 'Click a row to see the full details and the Office of Research’s comments, edit a draft or submit it for approval.' : kind === 'publications' ? 'Accepted entries only: Verified automatically against Crossref and OpenAlex, or Approved by the Office of Research. Click a row to see the full details.' : 'Approved entries only (verified by the Office of Research). Click a row to see the full details.'}</p>}
       </Panel>
       {openId && <RecordDetail kind={kind} id={openId} onClose={() => setOpenId(null)} />}
     </>

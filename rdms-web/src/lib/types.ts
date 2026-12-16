@@ -16,11 +16,18 @@ export const STATUS_LABEL: Record<Status, string> = { Draft: 'Draft', Submitted:
 /** Waiting for the Office of Research (not yet decided). */
 export const isAwaitingOffice = (s: Status) => s === 'Submitted' || s === 'UnderReview';
 /** History actions that are decisions by the Office of Research. */
-export const DECISION_ACTIONS = ['Approved', 'Sent for rework', 'Returned for correction', 'Rejected'];
+export const DECISION_ACTIONS = ['Approved', 'Verified', 'Sent for rework', 'Returned for correction', 'Rejected'];
+/**
+ * The history action of a publication accepted by its automatic check (2026-12-15): Crossref and OpenAlex confirmed
+ * it, so it needed no Office approval. Its status is Approved; it is shown as Verified.
+ */
+export const VERIFIED_ACTION = 'Verified';
+export const isAutoVerified = (r: { status: Status; history?: HistoryItem[] }) =>
+  r.status === 'Approved' && !!r.history && [...r.history].reverse().find((x) => x.action === 'Approved' || x.action === VERIFIED_ACTION)?.action === VERIFIED_ACTION;
 /** True when the latest submission was a resubmission after changes were requested. */
 export const isResubmission = (h: HistoryItem[]) => [...h].reverse().find((x) => x.action === 'Submitted' || x.action === 'Resubmitted')?.action === 'Resubmitted';
 /** The status as shown: a submitted entry that was corrected after review shows as Resubmitted. */
-export const statusLabel = (r: { status: Status; history: HistoryItem[] }) => (r.status === 'Submitted' && isResubmission(r.history) ? 'Resubmitted' : STATUS_LABEL[r.status]);
+export const statusLabel = (r: { status: Status; history: HistoryItem[] }) => (r.status === 'Submitted' && isResubmission(r.history) ? 'Resubmitted' : isAutoVerified(r) ? 'Verified' : STATUS_LABEL[r.status]);
 
 export interface HistoryItem {
   at: string; // ISO timestamp
@@ -434,6 +441,8 @@ export interface Conference extends Base {
   participants: number;
   papersPresented: number;
   reportName: string; // brochure or event report
+  /** The presented paper's DOI, when it was published (2026-12-15): fills the form in and is checked like a publication's. */
+  doi?: string;
 }
 /** The participation value for a conference the faculty member conducted. */
 export const CONDUCTED = 'Organised';

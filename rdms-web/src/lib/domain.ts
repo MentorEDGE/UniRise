@@ -7,6 +7,7 @@ import type {
   AnyRecord, Author, Biodata, Course, Engagement, HistoryItem, MediaItem, ProfileLinks, Supervisee, DB, EntityKind, Faculty, Grant, Investigator, FileRef, Notice, ProfileChange, Publication, School, Settings, Status, Limits, ReportSettings } from './types';
 import { EXIT_REASONS, PROFILE_LINKS, dobProblem, FIELD_LIMITS, EARLIEST_DATE, boundsProblem, daysInclusive, idProblem, isRealDate, yearsProblem, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCTED, CONDUCT_ROLES, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, isPhotoName, GRANT_OUTCOMES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
 import type { Conference, IndustryProject, IntellectualProperty, StudentCollaboration } from './types';
+import { normalizeDoi } from './doi';
 
 /** 'office' is the Office of Research acting on one institution's database (record approvals only). */
 export interface Actor { userId: string; name: string; role: 'management' | 'faculty' | 'office'; facultyId?: string }
@@ -48,7 +49,7 @@ const KINDS: EntityKind[] = ['publications', 'grants', 'seedMoney', 'fdps', 'con
 
 /** What management sees of a record's history: creation, the final approval and funding outcomes, never any remark. */
 export function managementHistory(h: HistoryItem[]): HistoryItem[] {
-  const approved = [...h].reverse().find((x) => x.action === 'Approved');
+  const approved = [...h].reverse().find((x) => x.action === 'Approved' || x.action === 'Verified'); // by the Office, or verified automatically
   return h.filter((x) => x.action === 'Created' || x === approved || x.action.startsWith('Outcome')).filter((x, i, a) => x.action !== 'Created' || a.findIndex((y) => y.action === 'Created') === i).map(({ remark: _r, ...x }) => x);
 }
 
@@ -95,7 +96,7 @@ const SPECS: Record<EntityKind, Spec> = {
   grants: { unit: 'string', grantType: 'string', utn: 'string', title: 'string', description: 'string', callTitle: 'string', callSource: 'string', source: 'string', agency: 'string', agencyComment: 'string', appliedDate: 'string', appliedAmount: 'number', durationMonths: 'number', erfRelated: 'boolean', matchingGrant: 'boolean', contactNumber: 'string', investigators: 'investigators', enclosures: 'strings', otherRemarks: 'string' },
   seedMoney: { appliedDate: 'string', category: 'string', title: 'string', abstract: 'string', requestedAmount: 'number', investigators: 'investigators' },
   fdps: { role: 'string', programmeType: 'string', title: 'string', organiser: 'string', sponsoredBy: 'string', mode: 'string', level: 'string', fromDate: 'string', toDate: 'string', hours: 'number', outcome: 'string', certificateName: 'string' },
-  conferences: { participation: 'string', conferenceName: 'string', paperTitle: 'string', organiser: 'string', venue: 'string', country: 'string', level: 'string', mode: 'string', fromDate: 'string', toDate: 'string', proceedingsIndexed: 'string', funding: 'string', registrationFee: 'number', amountClaimed: 'number', award: 'string', certificateName: 'string', organisingRole: 'string', sponsoredBy: 'string', sponsorAmount: 'number', participants: 'number', papersPresented: 'number', reportName: 'string' },
+  conferences: { participation: 'string', conferenceName: 'string', paperTitle: 'string', doi: 'string', organiser: 'string', venue: 'string', country: 'string', level: 'string', mode: 'string', fromDate: 'string', toDate: 'string', proceedingsIndexed: 'string', funding: 'string', registrationFee: 'number', amountClaimed: 'number', award: 'string', certificateName: 'string', organisingRole: 'string', sponsoredBy: 'string', sponsorAmount: 'number', participants: 'number', papersPresented: 'number', reportName: 'string' },
   awards: { category: 'string', title: 'string', awardedBy: 'string', level: 'string', awardDate: 'string', citation: 'string', prizeAmount: 'number', certificateName: 'string', photos: 'strings' },
   students: { studentName: 'string', enrolmentNumber: 'string', degree: 'string', programme: 'string', collaborationType: 'string', role: 'string', title: 'string', fromDate: 'string', toDate: 'string', workStatus: 'string', outcome: 'string', linkedRecords: 'string', documentName: 'string' },
   industry: { company: 'string', sector: 'string', projectType: 'string', title: 'string', description: 'string', role: 'string', amount: 'number', fromDate: 'string', toDate: 'string', workStatus: 'string', contactPerson: 'string', outcome: 'string', agreementName: 'string' },
@@ -197,6 +198,9 @@ function validate(db: DB, kind: EntityKind, r: AnyRecord, submit: boolean) {
         if (submit && !c.reportName) throw invalid('Upload the brochure or event report before submitting.');
       } else {
         if (c.participation.includes('Presented') || c.participation.includes('Invited')) need(c.paperTitle.trim(), 'Paper / talk title');
+        const doi = (c.doi ?? '').trim();
+        if (doi && !c.participation.includes('Presented')) throw invalid('A DOI is only for a presented paper or poster.');
+        if (doi && !normalizeDoi(doi)) throw invalid('Enter the paper’s DOI, such as 10.1109/ICC.2024.1234 (a doi.org link works too).');
         if (c.funding !== 'Institution' && c.amountClaimed > 0) throw invalid('Only institution-funded participation can claim an amount.');
         if (submit && !c.certificateName) throw invalid('Upload the participation certificate before submitting.');
       }

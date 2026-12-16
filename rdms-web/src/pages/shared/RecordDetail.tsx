@@ -5,6 +5,7 @@ import { Conversation, ProgressTracker } from '../../components/workflow';
 import { ENTITIES } from '../../lib/entities';
 import { adminApi, deleteRecord, isEditable, reloadData, saveRecord, useStore } from '../../lib/store';
 import { Decide, GrantOutcome } from '../admin/Admin';
+import { PaperCheck } from '../../components/PaperCheck';
 import { Field, NumberInput } from '../../components/ui';
 import type { AnyRecord, EntityKind, Grant, SeedMoney } from '../../lib/types';
 import { customFieldsOf, customText, isAwaitingOffice } from '../../lib/types';
@@ -56,6 +57,7 @@ export function RecordDetail({ kind, id, onClose }: { kind: EntityKind; id: stri
         {customFieldsOf(db.settings, kind).filter((f) => customText(f, r.custom?.[f.id])).map((f) => <div key={`c-${f.id}`} style={{ display: 'contents' }}><dt>{f.label}</dt><dd>{customText(f, r.custom?.[f.id])}</dd></div>)}
       </dl>
 
+      {showWorkflow && (kind === 'publications' || (kind === 'conferences' && !!((r as { doi?: string }).doi ?? '').trim())) && <PaperCheck kind={kind} id={r.id} who={isOffice ? 'office' : 'faculty'} />}
       {showWorkflow && <Conversation history={r.history} />}
 
       {isOwner && (

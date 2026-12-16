@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import type { FileRef, Status } from '../lib/types';
 import { fileUrl, uploadFile } from '../lib/store';
 import type { Uploaded } from '../lib/store';
-import { STATUS_LABEL, isResubmission } from '../lib/types';
+import { STATUS_LABEL, isAutoVerified, isResubmission } from '../lib/types';
 import type { HistoryItem } from '../lib/types';
 import { downloadCsv } from '../lib/csv';
 
@@ -121,7 +121,8 @@ export function FileName({ value, onChange, accept = FILE_TYPES, file, onFile, o
 export function StatusBadge({ status, history }: { status: Status; history?: HistoryItem[] }) {
   const resubmitted = !!history && status === 'Submitted' && isResubmission(history);
   const icon = resubmitted ? '↻' : { Approved: '✓', Submitted: '⏳', UnderReview: '◔', Draft: '✎', Rework: '↺', Rejected: '✕' }[status];
-  return <span className={`badge ${status}${resubmitted ? ' resub' : ''}`}><span aria-hidden>{icon}</span>{resubmitted ? 'Resubmitted' : STATUS_LABEL[status]}</span>;
+  const verified = isAutoVerified({ status, history }); // accepted by its Crossref / OpenAlex check, without the Office
+  return <span className={`badge ${status}${resubmitted ? ' resub' : ''}`} title={verified ? 'Verified automatically against Crossref and OpenAlex' : undefined}><span aria-hidden>{icon}</span>{resubmitted ? 'Resubmitted' : verified ? 'Verified' : STATUS_LABEL[status]}</span>;
 }
 
 export function Alert({ kind = 'info', children }: { kind?: 'info' | 'error' | 'success'; children: ReactNode }) {

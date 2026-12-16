@@ -27,14 +27,20 @@ import org.springframework.stereotype.Service;
  * with a DOI is checked in the background: the DOI is registered, and the title, year, authorship, the institution in
  * the affiliation, the journal and the ISSN agree with what was entered. The Office of Research sees the result and
  * stays the approver; "Verified" entries can be approved together, by the Office, in one step.
+ * Since 2026-12-15 also conference papers (a presented paper or poster with the paper's DOI), and the faculty member
+ * who entered a paper sees its check too, and can check a draft before submitting it.
  */
 @Service
 public class PublicationChecks {
 	public static final String VERIFIED = "Verified", REVIEW = "Review", NOT_FOUND = "NotFound", UNCHECKED = "Unchecked";
+	/** The kinds of entry with a paper to check. */
+	public static final List<String> KINDS = List.of("publications", "conferences");
 	private static final Logger LOG = LoggerFactory.getLogger(PublicationChecks.class);
 	private static final Set<String> STOP = Set.of("of", "the", "and", "for", "in", "at");
 
 	private final JdbcClient db;
+	/** Lazy: Records starts these checks when a paper is submitted. */
+	@org.springframework.beans.factory.annotation.Autowired @org.springframework.context.annotation.Lazy private Records records;
 	private final PublicationLookup lookup;
 	private final InstitutionSettings settings;
 	/** One check at a time: polite to the free sources, and a check takes about a second. */
@@ -55,18 +61,36 @@ public class PublicationChecks {
 		}));
 	}
 
-	/** Checks a publication now and stores the result; empty when the record is not a publication. */
+	/** Checks a publication or conference paper now and stores the result; empty when the record is neither. */
 	public Optional<Map<String, Object>> run(String recordId) {
-		var row = db.sql("SELECT owner, data::text AS data FROM record WHERE id = :id AND kind = 'publications'").param("id", recordId)
-			.query((r, n) -> new String[] { r.getString("owner"), r.getString("data") }).optional();
+		var row = db.sql("SELECT kind, owner, data::text AS data FROM record WHERE id = :id AND kind IN ('publications', 'conferences')").param("id", recordId)
+			.query((r, n) -> new String[] { r.getString("kind"), r.getString("owner"), r.getString("data") }).optional();
 		if (row.isEmpty()) return Optional.empty();
-		Map<String, Object> rec = Json.map(row.get()[1]);
-		String owner = row.get()[0];
+		String kind = row.get()[0], owner = row.get()[1];
+		Map<String, Object> rec = Json.map(row.get()[2]);
 		var who = db.sql("SELECT name, coalesce(orcid, '') AS orcid FROM researcher WHERE employee_id = :c").param("c", owner)
 			.query((r, n) -> new String[] { r.getString("name"), r.getString("orcid") }).optional().orElse(new String[] { "", "" });
-		Map<String, Object> result = evaluate(rec, who[0], who[1], Json.str(settings.get().get("institutionName")));
-		store(recordId, result, fingerprint(rec, owner));
+		Map<String, Object> result = evaluate(paper(kind, rec), who[0], who[1], Json.str(settings.get().get("institutionName")));
+		store(recordId, result, fingerprint(kind, rec, owner));
+		if (VERIFIED.equals(result.get("status"))) records.acceptVerified(kind, recordId); // publications only; waiting entries only
 		return Optional.of(result);
+	}
+
+	/** Whether an entry has a paper to check: every publication; a conference entry only with a DOI. */
+	static boolean checkable(String kind, Map<String, Object> r) {
+		return kind.equals("publications") || (kind.equals("conferences") && !Json.str(r.get("doi")).isBlank());
+	}
+
+	/**
+	 * A conference entry in a publication's terms: paper title, year of the conference, conference name as the venue.
+	 * The proceedings' name rarely matches the conference's word for word, so for conferences a different venue is
+	 * shown, not counted against the paper ("venueLoose").
+	 */
+	static Map<String, Object> paper(String kind, Map<String, Object> r) {
+		if (!kind.equals("conferences")) return r;
+		String from = Json.str(r.get("fromDate"));
+		return Json.of("doi", Json.str(r.get("doi")), "title", Json.str(r.get("paperTitle")), "year", from.length() >= 4 ? Long.parseLong(from.substring(0, 4)) : 0L,
+			"venue", Json.str(r.get("conferenceName")), "issn", "", "entryType", "", "venueLoose", true);
 	}
 
 	/** The comparison itself (no storage): status, the list of checks, and what the sources hold. */
@@ -104,7 +128,13 @@ public class PublicationChecks {
 		checks.add(check("University in the affiliation", affOk, affNote));
 
 		String venue = Json.str(r.get("venue")), issn = PublicationLookup.issn(Json.str(r.get("issn")));
-		if (!venue.isBlank() && !f.venue().isEmpty()) {
+		if (Boolean.TRUE.equals(r.get("venueLoose"))) {
+			String event = f.event().name().isEmpty() ? f.venue() : f.event().name();
+			if (!venue.isBlank() && !event.isEmpty()) {
+				boolean ok = similar(venue, event, 0.6) || similar(venue, f.venue(), 0.6);
+				checks.add(check("Conference", ok ? true : null, ok ? "Matches." : "Registered as: " + event + (f.venue().isEmpty() || f.venue().equals(event) ? "" : " (in " + f.venue() + ")") + "."));
+			}
+		} else if (!venue.isBlank() && !f.venue().isEmpty()) {
 			boolean ok = similar(venue, f.venue(), 0.6) || (!issn.isEmpty() && f.issns().contains(issn));
 			checks.add(check("Journal / venue", ok, ok ? "Matches." : "Registered: " + f.venue()));
 		}
@@ -132,11 +162,16 @@ public class PublicationChecks {
 			.param("f", res.get("found") == null ? null : Json.write(res.get("found"))).param("fp", fingerprint).update();
 	}
 
-	/** Every stored check, by record id, marked stale when the entry changed after it was checked. */
-	public Map<String, Object> all() {
+	/** Every stored check of one kind of entry, by record id, marked stale when the entry changed after it was checked. */
+	public Map<String, Object> all(String kind) { return stored(" WHERE kind = :k", Map.of("k", kind)); }
+
+	/** The checks of the entries a faculty member entered (both kinds). */
+	public Map<String, Object> ofOwner(String code) { return stored(" WHERE kind IN ('publications', 'conferences') AND owner = :o", Map.of("o", code)); }
+
+	private Map<String, Object> stored(String where, Map<String, Object> params) {
 		Map<String, String> now = new LinkedHashMap<>();
-		db.sql("SELECT id, owner, data::text AS data FROM record WHERE kind = 'publications'").query((r, n) -> {
-			now.put(r.getString("id"), fingerprint(Json.map(r.getString("data")), r.getString("owner")));
+		db.sql("SELECT id, kind, owner, data::text AS data FROM record" + where).params(params).query((r, n) -> {
+			now.put(r.getString("id"), fingerprint(r.getString("kind"), Json.map(r.getString("data")), r.getString("owner")));
 			return null;
 		}).list();
 		Map<String, Object> out = new LinkedHashMap<>();
@@ -151,23 +186,42 @@ public class PublicationChecks {
 		return out;
 	}
 
-	/** Whether a publication's stored check is Verified and was made on the entry as it stands. */
-	public boolean verifiedNow(String id) {
-		var row = db.sql("SELECT r.owner, r.data::text AS data, c.status, c.fingerprint FROM record r JOIN publication_check c ON c.record_id = r.id WHERE r.id = :id AND r.kind = 'publications'")
-			.param("id", id).query((x, n) -> new String[] { x.getString("owner"), x.getString("data"), x.getString("status"), x.getString("fingerprint") }).optional();
-		return row.isPresent() && VERIFIED.equals(row.get()[2]) && row.get()[3].equals(fingerprint(Json.map(row.get()[1]), row.get()[0]));
+	/** Whether an entry's stored check is Verified and was made on the entry as it stands. */
+	public boolean verifiedNow(String kind, String id) {
+		var row = db.sql("SELECT r.owner, r.data::text AS data, c.status, c.fingerprint FROM record r JOIN publication_check c ON c.record_id = r.id WHERE r.id = :id AND r.kind = :k")
+			.param("id", id).param("k", kind).query((x, n) -> new String[] { x.getString("owner"), x.getString("data"), x.getString("status"), x.getString("fingerprint") }).optional();
+		return row.isPresent() && VERIFIED.equals(row.get()[2]) && row.get()[3].equals(fingerprint(kind, Json.map(row.get()[1]), row.get()[0]));
 	}
 
-	/** Queues a check of every publication waiting for the Office that has no up-to-date check. Returns how many. */
-	public int checkPending() {
-		Map<String, Object> have = all();
-		List<String> ids = db.sql("SELECT id FROM record WHERE kind = 'publications' AND status IN ('Submitted', 'UnderReview') ORDER BY updated_at").query(String.class).list();
+	/** Queues a check of every entry of this kind waiting for the Office that has a paper and no up-to-date check. Returns how many. */
+	public int checkPending(String kind) {
+		Map<String, Object> have = all(kind);
 		int n = 0;
-		for (String id : ids) {
-			Object c = have.get(id);
-			if (c == null || !Boolean.TRUE.equals(Json.obj(c).get("current")) || UNCHECKED.equals(Json.obj(c).get("status"))) { later(id); n++; }
+		for (String[] row : db.sql("SELECT id, data::text AS data FROM record WHERE kind = :k AND status IN ('Submitted', 'UnderReview') ORDER BY updated_at").param("k", kind)
+			.query((r, i) -> new String[] { r.getString("id"), r.getString("data") }).list()) {
+			Map<String, Object> data = Json.map(row[1]);
+			if (!checkable(kind, data)) continue;
+			Object c = have.get(row[0]);
+			if (c != null && PublicationLookup.normalize(Json.str(data.get("doi"))).isEmpty()) continue; // no DOI: nothing new to learn
+			if (c == null || !Boolean.TRUE.equals(Json.obj(c).get("current")) || UNCHECKED.equals(Json.obj(c).get("status"))) { later(row[0]); n++; }
 		}
 		return n;
+	}
+
+	@org.springframework.beans.factory.annotation.Autowired private in.co.mentoredge.unirise.tenancy.TenantDirectory directory;
+
+	/**
+	 * Every hour, for every open institution, checks the waiting papers whose check is missing, out of date or could not
+	 * be made (Crossref and OpenAlex unreachable), so a verified publication is accepted without anyone asking.
+	 */
+	@org.springframework.scheduling.annotation.Scheduled(initialDelay = 10 * 60_000, fixedDelay = 60 * 60_000)
+	public void retryWaiting() {
+		if (!lookup.enabled()) return;
+		for (var t : directory.all()) {
+			if (!t.status().matches("sandbox|pilot|active")) continue;
+			try { TenantContext.run(t.slug(), () -> { for (String k : KINDS) checkPending(k); }); }
+			catch (RuntimeException e) { LOG.warn("Waiting papers of {} not checked: {}", t.slug(), e.getMessage()); }
+		}
 	}
 
 	// ---------- comparisons ----------
@@ -185,12 +239,23 @@ public class PublicationChecks {
 		return (double) both.size() / any.size() >= threshold;
 	}
 
-	/** The faculty member's position among the authors: by ORCID, else surname plus first initial, else all name words; -1 if absent. */
+	/**
+	 * The faculty member's position among the authors: by ORCID where the name agrees too, else surname plus first
+	 * initial, else all name words; -1 if absent. An ORCID alone is not enough (2026-12-15): ORCIDs are sometimes
+	 * attached to the wrong papers in the sources, and a verified publication is accepted without the Office.
+	 */
 	static int authorIndex(List<Author> authors, String name, String orcid) {
-		if (!orcid.isBlank()) for (int i = 0; i < authors.size(); i++) if (orcid.equalsIgnoreCase(authors.get(i).orcid())) return i;
 		String[] words = Checks.norm(name.replaceFirst("(?i)^(dr|prof|mr|mrs|ms)\\.?\\s+", "")).split(" ");
 		if (words.length == 0 || words[0].isEmpty()) return -1;
 		String family = words[words.length - 1], initial = words[0].substring(0, 1);
+		Set<String> mine = new HashSet<>(Arrays.asList(words));
+		if (!orcid.isBlank()) for (int i = 0; i < authors.size(); i++) {
+			Author a = authors.get(i);
+			if (!orcid.equalsIgnoreCase(a.orcid())) continue;
+			Set<String> theirs = new HashSet<>(Arrays.asList(Checks.norm(a.name()).split(" ")));
+			theirs.add(Checks.norm(a.family()));
+			if (theirs.stream().anyMatch(w -> w.length() > 1 && mine.contains(w))) return i; // same ORCID and a shared name
+		}
 		for (int i = 0; i < authors.size(); i++) {
 			Author a = authors.get(i);
 			String fam = Checks.norm(a.family()), given = Checks.norm(a.given());
@@ -235,9 +300,11 @@ public class PublicationChecks {
 	}
 
 	/** What the check depends on, so a later change to the entry makes its check out of date. */
-	static String fingerprint(Map<String, Object> r, String owner) {
-		String s = String.join("|", owner, Json.str(r.get("doi")).trim().toLowerCase(), Json.str(r.get("title")), String.valueOf(Json.num(r.get("year")).longValue()),
-			Json.str(r.get("venue")), Json.str(r.get("issn")), Json.str(r.get("entryType")));
+	static String fingerprint(String kind, Map<String, Object> r, String owner) {
+		String s = kind.equals("conferences")
+			? String.join("|", "conference", owner, Json.str(r.get("doi")).trim().toLowerCase(), Json.str(r.get("paperTitle")), Json.str(r.get("fromDate")), Json.str(r.get("conferenceName")))
+			: String.join("|", owner, Json.str(r.get("doi")).trim().toLowerCase(), Json.str(r.get("title")), String.valueOf(Json.num(r.get("year")).longValue()),
+				Json.str(r.get("venue")), Json.str(r.get("issn")), Json.str(r.get("entryType")));
 		try {
 			return java.util.HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8)));
 		} catch (java.security.NoSuchAlgorithmException e) { throw new IllegalStateException(e); }

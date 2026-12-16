@@ -8,6 +8,7 @@ import { Alert, Panel, ToastProvider } from './components/ui';
 import { bootstrap, useStore } from './lib/store';
 import type { EntityKind, Role } from './lib/types';
 import { ENTITY_LABEL, kindOn } from './lib/types';
+import { ImportPublications } from './pages/faculty/ImportPublications';
 import { AwardEntry, ConferenceEntry, FdpEntry, GrantEntry, IndustryEntry, IpEntry, PublicationEntry, SeedMoneyEntry, StudentEntry } from './pages/faculty/Entries';
 import { FacultyHome } from './pages/faculty/FacultyHome';
 import { MySubmissions } from './pages/faculty/Submissions';
@@ -149,6 +150,7 @@ export default function App() {
 
             {/* faculty: own profile and records only */}
             <Route path="publications/entry" element={<Only role="faculty"><KindOn kind="publications"><PublicationEntry /></KindOn></Only>} />
+            <Route path="publications/import" element={<Only role="faculty"><KindOn kind="publications"><ImportPublications /></KindOn></Only>} />
             <Route path="grants/entry" element={<Only role="faculty"><KindOn kind="grants"><GrantEntry /></KindOn></Only>} />
             <Route path="seed-money/entry" element={<Only role="faculty"><KindOn kind="seedMoney"><SeedMoneyEntry /></KindOn></Only>} />
             <Route path="fdp/entry" element={<Only role="faculty"><KindOn kind="fdps"><FdpEntry /></KindOn></Only>} />

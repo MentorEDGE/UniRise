@@ -15,7 +15,8 @@ class PublicationChecksTest {
 		List<Author> authors = List.of(a("Ravi", "Kumar", ""), a("R. K.", "Sharma", ""), a("Priya", "Nair", "0000-0002-1825-0097"));
 		assertEquals(1, PublicationChecks.authorIndex(authors, "Rajesh Kumar Sharma", ""));   // initials, as journals print them
 		assertEquals(1, PublicationChecks.authorIndex(authors, "Dr. Rajesh Sharma", ""));     // title dropped
-		assertEquals(2, PublicationChecks.authorIndex(authors, "Someone Else", "0000-0002-1825-0097")); // ORCID wins
+		assertEquals(2, PublicationChecks.authorIndex(authors, "P. Nair", "0000-0002-1825-0097"));        // ORCID and surname
+		assertEquals(-1, PublicationChecks.authorIndex(authors, "Someone Else", "0000-0002-1825-0097"));  // an ORCID alone is not enough
 		assertEquals(-1, PublicationChecks.authorIndex(authors, "Anita Sharma", ""));         // same surname, other initial
 		assertEquals(0, PublicationChecks.authorIndex(List.of(new Author("Kumar Ravi", "", "Kumar Ravi", "", List.of(), "")), "Ravi Kumar", "")); // name order swapped
 	}

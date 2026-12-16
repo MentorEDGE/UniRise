@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { useLocation, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useSearchParams } from 'react-router-dom';
 import type { ReactNode } from 'react';
 import { Alert, Field, FileName, Input, NumberInput, PageTitle, Panel, Select, TextArea, YesNo } from '../../components/ui';
-import { publicationFromDoi } from '../../lib/doi';
+import { conferenceFromDoi, normalizeDoi, publicationFromDoi, samePerson } from '../../lib/doi';
 import type { DoiFound } from '../../lib/doi';
 import { adminApi, getDB, useStore } from '../../lib/store';
 import {
@@ -37,11 +37,14 @@ const PUB_TYPE_HINT: Record<string, string> = {
 };
 const SUB = 'Saved entries stay private to you until you submit them. The Office of Research then reviews them.';
 
+/** A new publication's starting values (also used when importing papers from ORCID). */
+export const blankPublication = (fid: string) => ({
+  entryType: '' as PubType, category: 'Research Article', title: '', doi: '', month: MONTHS[new Date().getMonth()], year: thisYear(), issn: '', venue: '',
+  indexing: 'Scopus', quartile: 'NA', impactFactor: 0, erfRelated: false, projectReference: '', openAccess: false, authors: [selfAuthor(fid)], pdfName: '',
+});
+
 export function PublicationEntry() {
-  const e = useEntry<Publication>('publications', (fid) => ({
-    entryType: '' as PubType, category: 'Research Article', title: '', doi: '', month: MONTHS[new Date().getMonth()], year: thisYear(), issn: '', venue: '',
-    indexing: 'Scopus', quartile: 'NA', impactFactor: 0, erfRelated: false, projectReference: '', openAccess: false, authors: [selfAuthor(fid)], pdfName: '',
-  }), (r, submit) => {
+  const e = useEntry<Publication>('publications', blankPublication, (r, submit) => {
     const errs: Errors = {};
     required(errs, 'entryType', r.entryType, 'Entry type');
     required(errs, 'title', r.title.trim(), 'Title');
@@ -93,7 +96,7 @@ export function PublicationEntry() {
             <Field label="Have a DOI? Fill in the form from it" hint="Paste the DOI or its doi.org link. The details come from Crossref and OpenAlex, and you can change them.">
               <div className="doi-row"><Input value={r.doi} onChange={(v) => u({ doi: v })} placeholder="10.1038/nature14539" />{doiButton('Fill in')}</div>
             </Field>
-            <p className="note">No DOI? Choose what you are adding below and fill in the form.</p>
+            <p className="note">No DOI? Choose what you are adding below and fill in the form. Or <Link to="/publications/import">import your papers from ORCID</Link> all at once.</p>
           </div>
         )}
         {e.isNew && (
@@ -368,7 +371,7 @@ function ConferenceForm() {
   const e = useEntry<Conference>('conferences', () => ({
     participation: params.get('conducted') ? CONDUCTED : 'Paper Presented', conferenceName: '', paperTitle: '', organiser: '', venue: '', country: 'India', level: 'National', mode: 'Offline',
     fromDate: '', toDate: '', proceedingsIndexed: 'Scopus', funding: 'Institution', registrationFee: 0, amountClaimed: 0, award: '', certificateName: '',
-    organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '',
+    organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '', doi: '',
   }), (r, submit) => {
     const errs: Errors = {};
     const conducted = r.participation === CONDUCTED;
@@ -387,24 +390,45 @@ function ConferenceForm() {
       if (submit && !r.reportName) errs.report = 'Upload the brochure or event report before submitting.';
     } else {
       if (r.participation.includes('Presented') || r.participation.includes('Invited')) required(errs, 'paperTitle', r.paperTitle.trim(), 'Paper / talk title');
+      if ((r.doi ?? '').trim() && !normalizeDoi(r.doi ?? '')) errs.doi = 'Enter the paper’s DOI, such as 10.1109/ICC.2024.1234 (a doi.org link works too).';
       if (r.funding !== 'Institution' && r.amountClaimed > 0) errs.amountClaimed = 'Only institution-funded participation can claim an amount.';
       if (submit && !r.certificateName) errs.certificate = 'Upload the participation certificate before submitting.';
     }
     return errs;
   });
+  // A presented paper that was published: fill the form in from its DOI, and it is checked like a publication (2026-12-15).
+  const [doiNote, setDoiNote] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
+  const [doiBusy, setDoiBusy] = useState(false);
   if (e.blocked) return <BlockedEntry msg={e.blocked} />;
   const { rec: r, update: u, errors: x } = e;
   const conducted = r.participation === CONDUCTED;
   const presenting = r.participation.includes('Presented') || r.participation.includes('Invited');
+  const paper = r.participation.includes('Presented');
+  const fillFromDoi = async () => {
+    if (!(r.doi ?? '').trim()) { setDoiNote({ kind: 'error', text: 'Enter the paper’s DOI first, for example 10.1109/ICC.2024.1234.' }); return; }
+    setDoiBusy(true); setDoiNote(null);
+    try {
+      const f = await adminApi<DoiFound>('GET', `/doi-lookup?doi=${encodeURIComponent((r.doi ?? '').trim())}`);
+      if (!f.found) { setDoiNote({ kind: 'error', text: 'Crossref and OpenAlex don’t know this DOI. Check it for typing mistakes, or fill in the form yourself.' }); return; }
+      const { patch, filled } = conferenceFromDoi(f, today());
+      u(patch);
+      const me = getDB().faculty.find((ff) => ff.id === r.facultyId);
+      const listed = !f.authors?.length || !me || f.authors.some((a) => samePerson(a, { name: me.name, orcid: me.orcid }));
+      setDoiNote(listed
+        ? { kind: 'success', text: `Filled in from ${(f.sources ?? []).join(' and ')}: ${filled.join(', ') || 'the DOI'}. Check the details${filled.includes('dates') ? '' : ', add the dates'} and add the certificate.` }
+        : { kind: 'error', text: `Filled in ${filled.join(', ')}, but you are not among the authors registered for this DOI. Check the DOI.` });
+    } catch (err) { setDoiNote({ kind: 'error', text: (err as Error).message }); } finally { setDoiBusy(false); }
+  };
   // Switching between taking part and conducting clears the fields that belong only to the other.
   const pick = (c: boolean) => u(c
-    ? { participation: CONDUCTED, paperTitle: '', proceedingsIndexed: 'NA', registrationFee: 0, amountClaimed: 0, certificateName: '' }
+    ? { participation: CONDUCTED, paperTitle: '', doi: '', proceedingsIndexed: 'NA', registrationFee: 0, amountClaimed: 0, certificateName: '' }
     : { participation: 'Paper Presented', organisingRole: '', sponsoredBy: '', sponsorAmount: 0, participants: 0, papersPresented: 0, reportName: '' });
   return (
     <>
       <PageTitle sub={SUB}>{e.isNew ? (conducted ? 'Add a Conference You Conducted' : 'Add Conference') : `Edit Conference ${e.rec.id}`}</PageTitle>
       {e.banner}
       <Panel title={conducted ? 'Conducted Conference Details' : 'Conference Participation Details'} size="wide">
+        {doiNote && <Alert kind={doiNote.kind}>{doiNote.text}</Alert>}
         {e.isNew && (
           <fieldset className="type-pick two">
             <legend>What are you adding?</legend>
@@ -415,12 +439,17 @@ function ConferenceForm() {
           </fieldset>
         )}
         <div className="grid">
-          {!conducted && <Field label="Participation Type" required><Select value={r.participation} onChange={(v) => u({ participation: v, proceedingsIndexed: v.includes('Presented') ? r.proceedingsIndexed : 'NA' })} options={TOOK_PART} /></Field>}
+          {!conducted && <Field label="Participation Type" required><Select value={r.participation} onChange={(v) => u({ participation: v, proceedingsIndexed: v.includes('Presented') ? r.proceedingsIndexed : 'NA', doi: v.includes('Presented') ? r.doi : '' })} options={TOOK_PART} /></Field>}
           {conducted && <Field label="Your Role" required error={x.organisingRole}><Select value={r.organisingRole} onChange={(v) => u({ organisingRole: v })} options={CONDUCT_ROLES} placeholder="--Select--" /></Field>}
           <Field label="Level"><Select value={r.level} onChange={(v) => u({ level: v })} options={['National', 'International']} /></Field>
           <Field label="Mode"><Select value={r.mode} onChange={(v) => u({ mode: v })} options={MODES} /></Field>
           <Field label={conducted ? 'Organised by' : 'Organiser'} hint={conducted ? 'Your department or institution, and any partners' : undefined}><Input value={r.organiser} onChange={(v) => u({ organiser: v })} /></Field>
           <Field label="Conference Name" required error={x.conferenceName} className="span2"><TextArea value={r.conferenceName} onChange={(v) => u({ conferenceName: v })} /></Field>
+          {!conducted && paper && (
+            <Field label="Paper DOI" hint="If the paper was published in the proceedings. Fills in the form and lets it be checked automatically." error={x.doi} className="span2">
+              <div className="doi-row"><Input value={r.doi ?? ''} onChange={(v) => u({ doi: v })} placeholder="10.1109/…" /><button type="button" className="btn sm secondary" disabled={doiBusy} onClick={fillFromDoi}>{doiBusy ? 'Looking up…' : 'Fill in from DOI'}</button></div>
+            </Field>
+          )}
           {!conducted && <Field label="Paper / Talk Title" required={presenting} error={x.paperTitle} className="span2"><TextArea value={r.paperTitle} onChange={(v) => u({ paperTitle: v })} disabled={!presenting && r.participation !== 'Session Chair'} /></Field>}
           <Field label="Venue (city)" required error={x.venue}><Input value={r.venue} onChange={(v) => u({ venue: v })} /></Field>
           <Field label="Country"><Input value={r.country} onChange={(v) => u({ country: v, level: v.trim().toLowerCase() !== 'india' ? 'International' : r.level })} /></Field>

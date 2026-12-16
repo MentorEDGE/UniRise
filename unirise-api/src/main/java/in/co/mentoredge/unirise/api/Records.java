@@ -109,7 +109,7 @@ public class Records {
 		"grants", spec("unit:s grantType:s utn:s title:s description:s callTitle:s callSource:s source:s agency:s agencyComment:s appliedDate:s appliedAmount:n durationMonths:n erfRelated:b matchingGrant:b contactNumber:s investigators:investigators enclosures:strings otherRemarks:s attachments:files"),
 		"seedMoney", spec("appliedDate:s category:s title:s abstract:s requestedAmount:n investigators:investigators attachments:files"),
 		"fdps", spec("role:s programmeType:s title:s organiser:s sponsoredBy:s mode:s level:s fromDate:s toDate:s hours:n outcome:s certificateName:s attachments:files"),
-		"conferences", spec("participation:s conferenceName:s paperTitle:s organiser:s venue:s country:s level:s mode:s fromDate:s toDate:s proceedingsIndexed:s funding:s registrationFee:n amountClaimed:n award:s certificateName:s organisingRole:s sponsoredBy:s sponsorAmount:n participants:n papersPresented:n reportName:s attachments:files"),
+		"conferences", spec("participation:s conferenceName:s paperTitle:s doi:s organiser:s venue:s country:s level:s mode:s fromDate:s toDate:s proceedingsIndexed:s funding:s registrationFee:n amountClaimed:n award:s certificateName:s organisingRole:s sponsoredBy:s sponsorAmount:n participants:n papersPresented:n reportName:s attachments:files"),
 		"awards", spec("category:s title:s awardedBy:s level:s awardDate:s citation:s prizeAmount:n certificateName:s photos:strings attachments:files"),
 		"students", spec("studentName:s enrolmentNumber:s degree:s programme:s collaborationType:s role:s title:s fromDate:s toDate:s workStatus:s outcome:s linkedRecords:s documentName:s attachments:files"),
 		"industry", spec("company:s sector:s projectType:s title:s description:s role:s amount:n fromDate:s toDate:s workStatus:s contactPerson:s outcome:s agreementName:s attachments:files"),
@@ -294,7 +294,7 @@ public class Records {
 			notifier.office((again ? "Resubmitted: " : "New submission: ") + Notifier.LABEL.get(kind).toLowerCase() + " " + newId,
 				a.name() + " " + (again ? "resubmitted " : "submitted ") + Notifier.nameOf(data) + (note.isEmpty() ? "" : ". Reply: " + note), "/approvals?view=awaiting&kind=" + kind);
 			decisionMail.submitted(kind, newId, Notifier.nameOf(data), a.name(), again, note);
-			if (kind.equals("publications")) publicationChecks.later(newId);
+			if (PublicationChecks.KINDS.contains(kind) && PublicationChecks.checkable(kind, data)) publicationChecks.later(newId);
 			webhooks.fire("record.submitted", Json.of("kind", kind, "recordId", newId, "title", titleOf(data), "facultyId", me, "status", "Submitted", "resubmitted", again));
 		}
 		return newId;
@@ -383,6 +383,30 @@ public class Records {
 		decisionMail.decided(owner, kind, id, Notifier.nameOf(r), decision, note);
 		webhooks.fire("Approved".equals(decision) ? "record.approved" : "Rework".equals(decision) ? "record.changes_requested" : "record.rejected",
 			Json.of("kind", kind, "recordId", id, "title", titleOf(r), "facultyId", owner, "status", decision, "remark", note == null ? "" : note));
+	}
+
+	/** Who and what the history shows for a publication accepted by its automatic check (2026-12-15). */
+	public static final String AUTO_BY = "Automatic check (Crossref, OpenAlex)", VERIFIED_ACTION = "Verified";
+
+	/**
+	 * Accepts a waiting publication whose automatic check verified it (2026-12-15, the user's decision: what Crossref
+	 * and OpenAlex confirm needs no Office approval). It becomes Approved, shown as Verified, and reaches management.
+	 * Entries the check could not verify stay with the Office. Returns whether it was accepted now.
+	 */
+	public boolean acceptVerified(String kind, String id) {
+		if (!kind.equals("publications")) return false;
+		String at = now();
+		int changed = db.sql("UPDATE record SET status = 'Approved', updated_at = CAST(:at AS timestamptz) WHERE id = :id AND kind = :k AND status IN ('Submitted', 'UnderReview')")
+			.param("at", at).param("id", id).param("k", kind).update();
+		if (changed == 0) return false;
+		String note = "Crossref and OpenAlex confirm the DOI, title, year, authorship and the institution in the affiliation.";
+		event(id, at, AUTO_BY, VERIFIED_ACTION, note);
+		Map<String, Object> r = one(kind, id).orElseThrow();
+		String owner = (String) r.get("facultyId");
+		notifier.faculty(owner, "Verified: " + Notifier.LABEL.get(kind).toLowerCase() + " " + id, Notifier.nameOf(r) + " · " + note, "/submissions");
+		decisionMail.decided(owner, kind, id, Notifier.nameOf(r), "Approved", "Verified automatically: " + note);
+		webhooks.fire("record.approved", Json.of("kind", kind, "recordId", id, "title", titleOf(r), "facultyId", owner, "status", "Approved", "remark", "", "verifiedAutomatically", true));
+		return true;
 	}
 
 	/** The funding outcome of an approved grant, recorded by the Office of Research. */
@@ -541,6 +565,9 @@ public class Records {
 					} else {
 						String part = Json.str(r.get("participation"));
 						if (part.contains("Presented") || part.contains("Invited")) need(Json.str(r.get("paperTitle")).trim(), "Paper / talk title");
+						String doi = Json.str(r.get("doi")).trim(); // the published paper's DOI (2026-12-15), checked like a publication's
+						if (!doi.isEmpty() && !part.contains("Presented")) throw invalid("A DOI is only for a presented paper or poster.");
+						if (!doi.isEmpty() && PublicationLookup.normalize(doi).isEmpty()) throw invalid("Enter the paper’s DOI, such as 10.1109/ICC.2024.1234 (a doi.org link works too).");
 						if (!"Institution".equals(r.get("funding")) && Json.dbl(r.get("amountClaimed")) > 0) throw invalid("Only institution-funded participation can claim an amount.");
 						if (submit && Json.str(r.get("certificateName")).isEmpty()) throw invalid("Upload the participation certificate before submitting.");
 					}
