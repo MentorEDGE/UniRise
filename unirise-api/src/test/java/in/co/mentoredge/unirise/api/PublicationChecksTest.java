@@ -37,4 +37,30 @@ class PublicationChecksTest {
 		assertEquals("", PublicationLookup.normalize("https://example.com/paper"));
 		assertEquals("12345679", PublicationLookup.issn("1234-5679"));
 	}
+
+	@Test
+	void readsCitationImpactWithoutGuessing() {
+		var json = tools.jackson.databind.json.JsonMapper.builder().build();
+		var full = PublicationLookup.impact(json.readTree("""
+			{"cited_by_count":40,"fwci":1.23456,"citation_normalized_percentile":{"value":0.995,"is_in_top_1_percent":true,"is_in_top_10_percent":true},
+			 "counts_by_year":[{"year":2026,"cited_by_count":9},{"year":2024,"cited_by_count":0}],
+			 "open_access":{"oa_status":"GOLD","oa_url":"https://journal.example.org/a.pdf"}}"""));
+		assertEquals(40, full.citedBy());
+		assertEquals(1.23, full.fwci());
+		assertEquals(1, full.top());   // top 1% wins over top 10%
+		assertEquals(java.util.Map.of(2024, 0, 2026, 9), full.byYear());
+		assertEquals("gold", full.oaStatus());
+		assertEquals("https://journal.example.org/a.pdf", full.oaUrl());
+
+		var odd = PublicationLookup.impact(json.readTree("""
+			{"cited_by_count":2,"fwci":-1,"citation_normalized_percentile":{"value":1.7},"counts_by_year":[{"year":"x","cited_by_count":1}],
+			 "open_access":{"oa_status":"platinum","oa_url":"javascript:alert(1)"}}"""));
+		assertNull(odd.fwci());
+		assertNull(odd.percentile());
+		assertNull(odd.top());
+		assertTrue(odd.byYear().isEmpty());
+		assertNull(odd.oaStatus());
+		assertNull(odd.oaUrl());   // only web links are kept
+		assertNull(PublicationLookup.impact(json.readTree("{\"cited_by_count\":1,\"open_access\":{\"oa_status\":\"closed\",\"oa_url\":\"https://x.org/p\"}}")).oaUrl());
+	}
 }

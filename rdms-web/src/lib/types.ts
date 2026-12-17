@@ -341,7 +341,20 @@ export interface Publication extends Base {
   /** How often OpenAlex counts the paper as cited, by its DOI (set by the API daily; never saved from a form). */
   citedBy?: number;
   citedAt?: string;
+  /** From the same OpenAlex request (2026-12-17): field-weighted citation impact, 1.0 = world average for its field, year and type. */
+  fwci?: number;
+  /** Where its citations rank among papers of its field and year, 0 to 1. */
+  citePercentile?: number;
+  /** 1 or 10 when the paper is in the top 1% or 10% of its field and year. */
+  citedTop?: 1 | 10;
+  /** Citations in each of the last ten years, by year. */
+  citesByYear?: Record<string, number>;
+  /** Open-access status found by OpenAlex, and where the free full text is. */
+  oaStatus?: OaStatus;
+  oaUrl?: string;
 }
+
+export type OaStatus = 'diamond' | 'gold' | 'green' | 'hybrid' | 'bronze' | 'closed';
 
 export const GRANT_UNITS = ['Indian Grant', 'International Grant', 'Consultancy'];
 export const GRANT_TYPES = ['Research Project', 'Consultancy', 'Infrastructure', 'Fellowship', 'Industry Sponsored'];

@@ -237,25 +237,55 @@ public class PublicationLookup {
 	static final int CITATION_BATCH = 50;
 
 	/**
-	 * How often OpenAlex counts each paper as cited (2026-12-16), by DOI; a DOI OpenAlex doesn't know is left out. Only
-	 * the DOIs are sent, 50 to a request. Throws Unavailable when OpenAlex can't be reached.
+	 * A paper's citation count and impact in OpenAlex (2026-12-16, impact 2026-12-17). fwci: field-weighted citation
+	 * impact, 1.0 being the world average for papers of the same field, year and type; percentile: where its citations
+	 * rank among papers of its field and year (0 to 1); top: 1 or 10 when it is in the top 1% or 10% of those, else null;
+	 * byYear: citations in each of the last ten years; oaStatus and oaUrl: whether and where a free full text exists.
 	 */
-	public Map<String, Integer> citationCounts(List<String> dois) {
-		Map<String, Integer> out = new LinkedHashMap<>();
+	public record Impact(int citedBy, Double fwci, Double percentile, Integer top, Map<Integer, Integer> byYear, String oaStatus, String oaUrl) {}
+
+	private static final java.util.Set<String> OA_STATUSES = java.util.Set.of("diamond", "gold", "green", "hybrid", "bronze", "closed");
+
+	/**
+	 * Citations and impact of each paper in OpenAlex, by DOI; a DOI OpenAlex doesn't know is left out. Only the DOIs are
+	 * sent, 50 to a request. Throws Unavailable when OpenAlex can't be reached.
+	 */
+	public Map<String, Impact> citationImpact(List<String> dois) {
+		Map<String, Impact> out = new LinkedHashMap<>();
 		List<String> clean = dois.stream().map(PublicationLookup::normalize).filter(d -> !d.isEmpty() && !d.contains(",") && !d.contains("|")).distinct().toList();
 		for (int i = 0; i < clean.size(); i += CITATION_BATCH) {
 			List<String> part = clean.subList(i, Math.min(clean.size(), i + CITATION_BATCH));
 			String url = "https://api.openalex.org/works?filter=doi:" + String.join("%7C", part.stream().map(d -> URLEncoder.encode(d, StandardCharsets.UTF_8)).toList())
-				+ "&select=doi,cited_by_count&per-page=" + CITATION_BATCH + (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
+				+ "&select=doi,cited_by_count,fwci,citation_normalized_percentile,counts_by_year,open_access&per-page=" + CITATION_BATCH
+				+ (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
 			JsonNode res;
 			try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("OpenAlex could not be reached. Try again later."); }
 			if (res == null) continue;
 			for (JsonNode w : res.path("results")) {
 				String doi = normalize(w.path("doi").asString(""));
-				if (!doi.isEmpty() && w.path("cited_by_count").isInt()) out.merge(doi, w.path("cited_by_count").asInt(), Math::max);
+				if (doi.isEmpty() || !w.path("cited_by_count").isInt()) continue;
+				Impact got = impact(w);
+				out.merge(doi, got, (a, b) -> a.citedBy() >= b.citedBy() ? a : b);   // the same DOI twice in OpenAlex: keep the fuller record
 			}
 		}
 		return out;
+	}
+
+	/** One OpenAlex work as an Impact; anything missing or out of range is left empty rather than guessed. */
+	static Impact impact(JsonNode w) {
+		JsonNode f = w.path("fwci"), pc = w.path("citation_normalized_percentile");
+		Double fwci = f.isNumber() && f.asDouble() >= 0 ? Math.round(f.asDouble() * 100) / 100.0 : null;
+		Double pct = pc.path("value").isNumber() && pc.path("value").asDouble() >= 0 && pc.path("value").asDouble() <= 1 ? pc.path("value").asDouble() : null;
+		Integer top = pc.path("is_in_top_1_percent").asBoolean(false) ? Integer.valueOf(1) : pc.path("is_in_top_10_percent").asBoolean(false) ? Integer.valueOf(10) : null;
+		Map<Integer, Integer> byYear = new java.util.TreeMap<>();
+		for (JsonNode y : w.path("counts_by_year"))
+			if (y.path("year").isInt() && y.path("cited_by_count").isInt() && y.path("cited_by_count").asInt() >= 0) byYear.put(y.path("year").asInt(), y.path("cited_by_count").asInt());
+		JsonNode oa = w.path("open_access");
+		String status = oa.path("oa_status").asString("").toLowerCase();
+		if (!OA_STATUSES.contains(status)) status = null;
+		String link = oa.path("oa_url").asString("").trim();
+		if (!link.matches("(?i)^https?://\\S{4,2000}$") || "closed".equals(status)) link = null;
+		return new Impact(w.path("cited_by_count").asInt(), fwci, pct, top, byYear, status, link);
 	}
 
 	private static JsonNode byName(List<JsonNode> oa, String family) {

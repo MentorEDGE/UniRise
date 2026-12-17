@@ -9,7 +9,8 @@ import { Alert, Field, Input, Modal, Panel, Select, useToast } from '../../compo
 import { activityByYear, ActivitySpark, Avatar, SdgIcon, resolveHighlights, splitList } from '../../components/research';
 import { SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
 import { creditedFaculty } from '../../lib/domain';
-import { citationMetrics } from '../../lib/citations';
+import { OA_LABEL, citationMetrics } from '../../lib/citations';
+import type { CitationMetrics } from '../../lib/citations';
 import { saveFaculty, useStore } from '../../lib/store';
 import type { EntityKind, Faculty, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../../lib/types';
 import { EARLIEST_DATE, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, FIELD_LIMITS, SDGS, idProblem, ipTypeLabel, isRealDate, kindOn, latestFirst, listOf, withCurrent } from '../../lib/types';
@@ -209,6 +210,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                 <ul className="rp-sdgs">{b.sdgs.map((n) => <li key={n}><SdgIcon n={n} size={64} /><span><b>SDG {n}</b>{SDGS[n - 1].title}</span></li>)}</ul>
               ) : <p className="muted">No goals have been added to this profile yet.</p>}
             </Section>
+            {auto.counted > 0 && (auto.meanFwci != null || auto.oaKnown > 0 || auto.byYear.length > 0) && <ImpactSection m={auto} />}
             {data.pubs.length > 0 && (
               <Section icon={I.book} title="Recent research outputs">
                 <ol className="rp-list">{data.pubs.slice(0, 5).map((p) => <PubItem key={p.id} p={p} onOpen={() => setOpen({ kind: 'publications', id: p.id })} />)}</ol>
@@ -538,6 +540,54 @@ function Section({ icon, title, sub, children }: { icon?: ReactNode; title: stri
 }
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => <div className="rp-fact"><h3>{label}</h3>{children}</div>;
 
+/**
+ * Research impact from OpenAlex (2026-12-17), over the accepted papers: field-weighted impact, papers in the top 1% / 10%
+ * of their field, citations per year, and open access. A free alternative to PlumX-style metrics; downloads and social
+ * mentions have no free source a commercial product may use, so they are not shown.
+ */
+function ImpactSection({ m }: { m: CitationMetrics }) {
+  const peak = Math.max(1, ...m.byYear.map((y) => y.citations));
+  return (
+    <Section icon={I.star} title="Research impact" sub={`From OpenAlex, over ${m.counted} accepted paper${m.counted === 1 ? '' : 's'} with a DOI. Updated daily.`}>
+      <div className="impact-tiles">
+        {m.meanFwci != null && (
+          <div className="impact-tile" title="Field-weighted citation impact: citations compared with the world average for papers of the same field, year and type (1.00). Mean over the papers OpenAlex has a value for.">
+            <b>{m.meanFwci.toFixed(2)}</b>
+            <span>Field-weighted citation impact</span>
+            <small>{m.meanFwci >= 1.05 ? `${m.meanFwci >= 10 ? Math.round(m.meanFwci) : m.meanFwci.toFixed(1)}× the world average` : m.meanFwci > 0.95 ? 'About the world average' : 'Below the world average'} (1.00) · {m.fwciPapers} paper{m.fwciPapers === 1 ? '' : 's'}</small>
+          </div>
+        )}
+        <div className="impact-tile" title="Papers among the 10% most cited of their field and year, by OpenAlex; the top 1% are included.">
+          <b>{m.top10}</b>
+          <span>Paper{m.top10 === 1 ? '' : 's'} in their field’s top 10%</span>
+          <small>{m.top1 ? `${m.top1} in the top 1%` : 'By citations, among papers of the same field and year'}</small>
+        </div>
+        {m.oaKnown > 0 && (
+          <div className="impact-tile" title="Papers with a free full text somewhere (open-access journal, publisher’s site or a repository), as found by OpenAlex.">
+            <b>{Math.round((m.openAccess / m.oaKnown) * 100)}%</b>
+            <span>Open access</span>
+            <small>{m.openAccess} of {m.oaKnown} paper{m.oaKnown === 1 ? '' : 's'} free to read</small>
+          </div>
+        )}
+      </div>
+      {m.byYear.length > 0 && (
+        <figure className="cites-year">
+          <figcaption>Citations per year</figcaption>
+          <ol>
+            {m.byYear.map((y) => (
+              <li key={y.year} aria-label={`${y.year}: ${y.citations.toLocaleString('en-IN')} citations`} title={`${y.year}: ${y.citations.toLocaleString('en-IN')}`}>
+                <span className="cy-n">{y.citations ? y.citations.toLocaleString('en-IN') : ''}</span>
+                <span className="cy-bar" style={{ height: `${Math.max(y.citations ? 3 : 0, (y.citations / peak) * 100)}%` }} />
+                <span className="cy-y">{String(y.year).slice(2)}</span>
+              </li>
+            ))}
+          </ol>
+        </figure>
+      )}
+    </Section>
+  );
+}
+
 function PubItem({ p, onOpen }: { p: Publication; onOpen: () => void }) {
   return (
     <li>
@@ -548,7 +598,10 @@ function PubItem({ p, onOpen }: { p: Publication; onOpen: () => void }) {
         <span className="tag">{p.entryType}</span>
         {p.indexing !== 'Not Indexed' && <span className="tag">{p.indexing}</span>}
         {p.quartile !== 'NA' && <span className="tag">{p.quartile}</span>}
-        {p.openAccess && <span className="tag">Open access</span>}
+        {p.citedTop && <span className="tag top-tag" title={`Among the ${p.citedTop}% most-cited papers of its field and year (OpenAlex)`}>Top {p.citedTop}%</span>}
+        {p.oaStatus
+          ? p.oaStatus !== 'closed' && (p.oaUrl ? <a className="tag" href={p.oaUrl} target="_blank" rel="noreferrer" title={OA_LABEL[p.oaStatus]}>Free full text ↗</a> : <span className="tag" title={OA_LABEL[p.oaStatus]}>Open access</span>)
+          : p.openAccess && <span className="tag">Open access</span>}
         <button type="button" className="link-btn" onClick={onOpen}>Details</button>
       </div>
     </li>

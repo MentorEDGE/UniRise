@@ -553,6 +553,23 @@ nav.pager button:disabled { opacity: .45; cursor: default; }
 .rp-metrics tbody td { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rp-metrics tbody td .muted { font-size: 14px; font-weight: 400; }
 .rp-metrics-note { display: block; font-size: 13px; color: var(--muted-fg); margin: 10px 0 6px; }
+/* Research impact on the profile (2026-12-17): OpenAlex field-weighted impact, top papers, open access, citations per year. */
+.impact-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 14px; }
+.impact-tile { display: flex; flex-direction: column; gap: 2px; background: var(--card); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 16px; }
+.impact-tile b { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.impact-tile span { font-size: 15px; color: var(--ink-2); }
+.impact-tile small { font-size: 13px; color: var(--muted-fg); }
+.cites-year { margin: 20px 0 0; }
+.cites-year figcaption { font-size: 14px; color: var(--muted-fg); margin-bottom: 8px; }
+.cites-year ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: 6px; align-items: end; height: 150px; }
+.cites-year li { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; min-width: 0; }
+.cites-year .cy-bar { width: 100%; max-width: 40px; background: var(--accent); border-radius: 4px 4px 0 0; }
+.cites-year .cy-n { font-size: 11px; color: var(--ink-2); font-variant-numeric: tabular-nums; white-space: nowrap; margin-bottom: 2px; }
+.cites-year .cy-y { font-size: 12px; color: var(--muted-fg); margin-top: 4px; }
+.tag.top-tag { border-color: var(--accent); color: var(--primary); font-weight: 600; }
+a.tag { text-decoration: none; }
+a.tag:hover { border-color: var(--accent); }
+@media (max-width: 520px) { .cites-year .cy-n { display: none; } }
 .rp-gs-link { color: var(--primary-text); font-weight: 600; text-decoration: none; font-size: 14.5px; }
 .rp-gs-link:hover { text-decoration: underline; }
 .rp-activity { text-align: center; padding: 6px 0 0; }

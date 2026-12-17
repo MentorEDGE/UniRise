@@ -186,15 +186,24 @@ public class Records {
 		if (rows.isEmpty()) return rows;
 		Map<String, List<Object>> history = history(rows.stream().map(m -> (String) m.get("id")).toList());
 		for (var m : rows) m.put("history", history.getOrDefault((String) m.get("id"), new ArrayList<>()));
-		// Publications carry their OpenAlex citation count (Citations, 2026-12-16); not saved back, as unknown fields are dropped.
+		// Publications carry their OpenAlex citation count and impact (Citations, 2026-12-16/17); not saved back, as unknown fields are dropped.
 		List<String> pubs = rows.stream().map(m -> (String) m.get("id")).filter(id -> id.startsWith(PREFIX.get("publications"))).toList();
 		if (!pubs.isEmpty()) {
 			Map<String, Map<String, Object>> byId = new HashMap<>();
 			for (var m : rows) byId.put((String) m.get("id"), m);
-			db.sql("SELECT record_id, cited_by, fetched_at FROM publication_citation WHERE record_id IN (:ids)").param("ids", pubs).query((r, n) -> {
+			db.sql("SELECT record_id, cited_by, fetched_at, fwci, percentile, top_percent, by_year::text AS by_year, oa_status, oa_url FROM publication_citation WHERE record_id IN (:ids)")
+				.param("ids", pubs).query((r, n) -> {
 				Map<String, Object> m = byId.get(r.getString("record_id"));
 				m.put("citedBy", (long) r.getInt("cited_by"));
 				m.put("citedAt", r.getTimestamp("fetched_at").toInstant().toString());
+				// Impact from the same OpenAlex request (2026-12-17); only what OpenAlex has, nothing guessed.
+				if (r.getBigDecimal("fwci") != null) m.put("fwci", r.getBigDecimal("fwci").doubleValue());
+				if (r.getBigDecimal("percentile") != null) m.put("citePercentile", r.getBigDecimal("percentile").doubleValue());
+				if (r.getObject("top_percent") != null) m.put("citedTop", (long) r.getInt("top_percent"));
+				Map<String, Object> years = Json.map(r.getString("by_year"));
+				if (!years.isEmpty()) m.put("citesByYear", years);
+				if (r.getString("oa_status") != null) m.put("oaStatus", r.getString("oa_status"));
+				if (r.getString("oa_url") != null) m.put("oaUrl", r.getString("oa_url"));
 				return null;
 			}).list();
 		}

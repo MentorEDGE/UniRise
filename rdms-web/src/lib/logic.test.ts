@@ -631,4 +631,21 @@ describe('citation metrics from the papers in UniRise (2026-12-16)', () => {
     expect(citationMetrics([])).toMatchObject({ citations: 0, hIndex: 0, i10Index: 0, counted: 0 });
     expect(citationMetrics([{ citedBy: 1 }, { citedBy: 1 }]).hIndex).toBe(1);
   });
+
+  it('sums impact, top papers, citations per year and open access over the counted papers', async () => {
+    const { citationMetrics, fwciText } = await import('./citations');
+    const m = citationMetrics([
+      { citedBy: 30, fwci: 3, citedTop: 1, citesByYear: { 2026: 10, 2025: 8, 2010: 99 }, oaStatus: 'gold' },
+      { citedBy: 12, fwci: 1.5, citedTop: 10, citesByYear: { 2026: 2 }, oaStatus: 'closed' },
+      { citedBy: 1, oaStatus: 'green' }, {},
+    ], 2026);
+    expect(m).toMatchObject({ meanFwci: 2.25, fwciPapers: 2, top10: 2, top1: 1, openAccess: 2, oaKnown: 3 });
+    expect(m.byYear).toHaveLength(10);
+    expect(m.byYear[0]).toEqual({ year: 2017, citations: 0 });   // older years fall outside the ten shown
+    expect(m.byYear.slice(-2)).toEqual([{ year: 2025, citations: 8 }, { year: 2026, citations: 12 }]);
+    expect(citationMetrics([{ citedBy: 4 }], 2026)).toMatchObject({ meanFwci: null, byYear: [], oaKnown: 0 });
+    expect(fwciText(2.46)).toBe('2.46: 2.5 times the world average for its field and year');
+    expect(fwciText(1)).toMatch(/about the world average/);
+    expect(fwciText(0.4)).toMatch(/below the world average/);
+  });
 });
