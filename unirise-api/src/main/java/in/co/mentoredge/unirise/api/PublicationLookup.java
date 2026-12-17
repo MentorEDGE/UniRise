@@ -243,7 +243,7 @@ public class PublicationLookup {
 	 * byYear: citations in each of the last ten years; oaStatus and oaUrl: whether and where a free full text exists.
 	 */
 	public record Impact(int citedBy, Double fwci, Double percentile, Integer top, Map<Integer, Integer> byYear, String oaStatus, String oaUrl,
-		Topic topic, List<Integer> sdgs) {}
+		Topic topic, List<Integer> sdgs, boolean retracted) {}
 
 	/**
 	 * The paper's main research topic in OpenAlex's classification (2026-12-17), with the subfield, field and domain it
@@ -266,7 +266,7 @@ public class PublicationLookup {
 		for (int i = 0; i < clean.size(); i += CITATION_BATCH) {
 			List<String> part = clean.subList(i, Math.min(clean.size(), i + CITATION_BATCH));
 			String url = "https://api.openalex.org/works?filter=doi:" + String.join("%7C", part.stream().map(d -> URLEncoder.encode(d, StandardCharsets.UTF_8)).toList())
-				+ "&select=doi,cited_by_count,fwci,citation_normalized_percentile,counts_by_year,open_access,primary_topic,sustainable_development_goals&per-page=" + CITATION_BATCH
+				+ "&select=doi,cited_by_count,fwci,citation_normalized_percentile,counts_by_year,open_access,primary_topic,sustainable_development_goals,is_retracted&per-page=" + CITATION_BATCH
 				+ (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
 			JsonNode res;
 			try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("OpenAlex could not be reached. Try again later."); }
@@ -306,7 +306,79 @@ public class PublicationLookup {
 				if (n >= 1 && n <= 17) goals.add(n);
 			}
 		}
-		return new Impact(w.path("cited_by_count").asInt(), fwci, pct, top, byYear, status, link, topic, List.copyOf(goals));
+		return new Impact(w.path("cited_by_count").asInt(), fwci, pct, top, byYear, status, link, topic, List.copyOf(goals), w.path("is_retracted").asBoolean(false));
+	}
+
+	/**
+	 * An editorial notice on a paper (2026-12-17): its kind (retraction, partial_retraction, withdrawal, removal,
+	 * expression_of_concern), the notice's own DOI, its date (yyyy-mm-dd, or shorter, or "") and who recorded it in
+	 * Crossref (retraction-watch, or the publisher).
+	 */
+	public record Notice(String type, String noticeDoi, String date, String source) {}
+
+	/** Most serious first; corrections and errata are not integrity notices and are left out. */
+	static int noticeRank(String type) {
+		return switch (type) {
+			case "retraction" -> 0;
+			case "partial_retraction", "withdrawal", "removal" -> 1;
+			case "expression_of_concern" -> 2;
+			default -> -1;
+		};
+	}
+
+	/**
+	 * Retractions, withdrawals, removals and expressions of concern recorded in Crossref for the papers, by DOI (only
+	 * DOIs with a notice are returned). Crossref carries the Retraction Watch database since 2023 besides the
+	 * publishers' own notices. A retraction later reversed (a reinstatement dated on or after it) is not counted.
+	 * Only the DOIs are sent, 50 to a request. Throws Unavailable when Crossref can't be reached.
+	 */
+	public Map<String, Notice> integrityNotices(List<String> dois) {
+		Map<String, Notice> out = new LinkedHashMap<>();
+		List<String> clean = dois.stream().map(PublicationLookup::normalize).filter(d -> !d.isEmpty() && !d.contains(",") && !d.contains("|")).distinct().toList();
+		for (int i = 0; i < clean.size(); i += CITATION_BATCH) {
+			List<String> part = clean.subList(i, Math.min(clean.size(), i + CITATION_BATCH));
+			String url = "https://api.crossref.org/works?filter=" + String.join(",", part.stream().map(d -> "doi:" + URLEncoder.encode(d, StandardCharsets.UTF_8)).toList())
+				+ "&select=DOI,updated-by&rows=" + CITATION_BATCH;
+			JsonNode res;
+			try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("Crossref could not be reached. Try again later."); }
+			if (res == null) continue;
+			for (JsonNode w : res.path("message").path("items")) {
+				String doi = normalize(w.path("DOI").asString(""));
+				Notice n = notice(w.path("updated-by"));
+				if (!doi.isEmpty() && n != null) out.put(doi, n);
+			}
+		}
+		return out;
+	}
+
+	/** The most serious notice in a Crossref "updated-by" list, or null. */
+	static Notice notice(JsonNode updatedBy) {
+		Notice best = null;
+		String reinstated = "";
+		for (JsonNode u : updatedBy) {
+			String type = u.path("type").asString("").trim().toLowerCase().replace('-', '_').replace(' ', '_');
+			String date = partialDate(u.path("updated").path("date-parts"));
+			if (type.equals("reinstatement")) { if (date.compareTo(reinstated) > 0) reinstated = date; continue; }
+			if (noticeRank(type) < 0) continue;
+			String noticeDoi = normalize(u.path("DOI").asString(""));
+			Notice n = new Notice(type, noticeDoi.isEmpty() ? null : noticeDoi, date, text(u.path("source")).isEmpty() ? "publisher" : text(u.path("source")));
+			if (best == null || noticeRank(type) < noticeRank(best.type()) || (noticeRank(type) == noticeRank(best.type()) && date.compareTo(best.date()) > 0)) best = n;
+		}
+		// Reinstated on or after the notice: the paper stands again.
+		if (best != null && !reinstated.isEmpty() && !best.date().isEmpty() && reinstated.compareTo(best.date()) >= 0) return null;
+		return best;
+	}
+
+	/** Crossref date-parts as yyyy, yyyy-mm or yyyy-mm-dd, as far as they go and are real; "" when there is no year. */
+	static String partialDate(JsonNode parts) {
+		JsonNode p = parts.path(0);
+		if (!p.path(0).isInt() || p.path(0).asInt() < 1000 || p.path(0).asInt() > 9999) return "";
+		int y = p.path(0).asInt();
+		if (!p.path(1).isInt() || p.path(1).asInt() < 1 || p.path(1).asInt() > 12) return String.valueOf(y);
+		int m = p.path(1).asInt();
+		String ym = String.format("%04d-%02d", y, m);
+		if (!p.path(2).isInt()) return ym;
+		try { return java.time.LocalDate.of(y, m, p.path(2).asInt()).toString(); } catch (java.time.DateTimeException e) { return ym; }
 	}
 
 	/** A short text from OpenAlex, cleaned; "" when missing. */

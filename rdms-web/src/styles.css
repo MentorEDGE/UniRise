@@ -2768,3 +2768,13 @@ fieldset { min-width: 0; }                       /* a fieldset otherwise grows t
 .check-list .no { color: var(--destructive); font-weight: 700; }
 .check-list .unk { color: var(--muted-fg); font-weight: 700; }
 @media (max-width: 640px) { .check-list li { grid-template-columns: 22px 1fr; } .check-list li > span:last-child { grid-column: 2; } }
+
+/* Research integrity (2026-12-17), Top-Level Management only. */
+.int-paper { display: flex; flex-direction: column; gap: 2px; min-width: 220px; }
+.int-paper small { font-size: 13px; }
+.int-people { display: flex; flex-direction: column; gap: 2px; }
+.int-people a { white-space: nowrap; }
+.int-notice { font-weight: 600; white-space: nowrap; }
+.int-notice small { font-weight: 400; color: var(--muted-fg); }
+.int-notice.bad { color: var(--bad); }
+.int-notice.warn { color: var(--warn); }

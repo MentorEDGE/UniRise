@@ -69,4 +69,24 @@ class PublicationChecksTest {
 		assertTrue(odd.sdgs().isEmpty());
 		assertNull(PublicationLookup.impact(json.readTree("{\"cited_by_count\":1,\"open_access\":{\"oa_status\":\"closed\",\"oa_url\":\"https://x.org/p\"}}")).oaUrl());
 	}
+
+	@Test
+	void readsIntegrityNoticesFromCrossref() {
+		var json = tools.jackson.databind.json.JsonMapper.builder().build();
+		var both = PublicationLookup.notice(json.readTree("""
+			[{"type":"expression_of_concern","DOI":"10.1000/eoc","source":"publisher","updated":{"date-parts":[[2024,3]]}},
+			 {"type":"retraction","DOI":"https://doi.org/10.1000/ret","source":"retraction-watch","updated":{"date-parts":[[2025,1,15]]}},
+			 {"type":"correction","DOI":"10.1000/cor","updated":{"date-parts":[[2026,1,1]]}}]"""));
+		assertEquals(new PublicationLookup.Notice("retraction", "10.1000/ret", "2025-01-15", "retraction-watch"), both);   // the most serious one
+		assertNull(PublicationLookup.notice(json.readTree("[{\"type\":\"correction\"},{\"type\":\"erratum\"}]")));
+		assertNull(PublicationLookup.notice(json.readTree("""
+			[{"type":"retraction","updated":{"date-parts":[[2023,5,2]]}},{"type":"reinstatement","updated":{"date-parts":[[2024,1,9]]}}]""")));   // retracted, then reinstated
+		var eoc = PublicationLookup.notice(json.readTree("[{\"type\":\"expression-of-concern\",\"updated\":{\"date-parts\":[[2024,13]]}}]"));
+		assertEquals("expression_of_concern", eoc.type());
+		assertEquals("2024", eoc.date());   // no month 13
+		assertEquals("publisher", eoc.source());
+		assertNull(eoc.noticeDoi());
+		assertTrue(PublicationLookup.impact(json.readTree("{\"cited_by_count\":1,\"is_retracted\":true}")).retracted());
+		assertFalse(PublicationLookup.impact(json.readTree("{\"cited_by_count\":1}")).retracted());
+	}
 }

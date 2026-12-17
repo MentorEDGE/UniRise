@@ -26,6 +26,7 @@ import { AccreditationReport } from './pages/shared/Accreditation';
 import { IntegrationSettings } from './pages/office/Integrations';
 import { SingleSignOnSettings } from './pages/office/SingleSignOn';
 import { InstitutionNetworks, MyCollaborations } from './pages/mgmt/Networks';
+import { ResearchIntegrity } from './pages/mgmt/Integrity';
 import { TalkToOurTeam } from './pages/shared/Contact';
 import { RecordView } from './pages/shared/RecordView';
 import { AnnualReport, ReportsPage, SeedMoneyReport } from './pages/shared/Reports';
@@ -178,6 +179,8 @@ export default function App() {
             <Route path="faculty/:id/biodata" element={<Only role={VIEWERS}><BiodataView /></Only>} />
             <Route path="faculty/:id/short" element={<Only role={VIEWERS}><ShortProfile /></Only>} />
             <Route path="networks" element={<Only role={VIEWERS}><InstitutionNetworks /></Only>} />
+            {/* Research integrity: Top-Level Management only (2026-12-08); the API refuses everyone else. */}
+            <Route path="integrity" element={<Only role="management"><ResearchIntegrity /></Only>} />
 
             {/* Office of Research only (the API enforces the same) */}
             <Route path="approvals" element={<Only role="office"><AdminApprovals /></Only>} />

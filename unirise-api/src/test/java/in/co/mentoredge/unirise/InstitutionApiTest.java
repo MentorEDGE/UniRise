@@ -561,6 +561,7 @@ class InstitutionApiTest {
 		assertTrue(sug.body().contains("\"doi\":\"10.5555/unirise-new\"") && sug.body().contains("\"status\":\"new\"") && sug.body().contains("\"entryType\":\"Conference Paper\""), sug.body());
 		assertFalse(sug.body().contains("No DOI"), sug.body());
 		assertEquals(403, api.call("GET", "/api/my/publication-suggestions", office, null).statusCode());
+
 		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
 	}
 
@@ -594,7 +595,13 @@ class InstitutionApiTest {
 			+ "\"primary_topic\":{\"display_name\":\"Soil Moisture and Remote Sensing\",\"subfield\":{\"display_name\":\"Earth-Surface Processes\"},\"field\":{\"display_name\":\"Earth and Planetary Sciences\"},\"domain\":{\"display_name\":\"Physical Sciences\"}},"
 			+ "\"sustainable_development_goals\":[{\"id\":\"https://metadata.un.org/sdg/2\",\"display_name\":\"Zero hunger\",\"score\":0.71},{\"id\":\"https://metadata.un.org/sdg/6\",\"score\":0.2}]},{\"doi\":\"https://doi.org/10.5555/unirise-idx-off\",\"cited_by_count\":3,\"fwci\":null,"
 			+ "\"open_access\":{\"is_oa\":false,\"oa_status\":\"closed\",\"oa_url\":\"javascript:alert(1)\"}}]}";
-		lookup.useFetcher(url -> url.contains("works?filter=doi:") ? counts
+		// Crossref (Retraction Watch): the "on" paper was retracted; OpenAlex alone flags the "off" paper.
+		String notices = "{\"status\":\"ok\",\"message\":{\"items\":[{\"DOI\":\"10.5555/unirise-idx-on\",\"updated-by\":["
+			+ "{\"DOI\":\"10.5555/correction-1\",\"type\":\"correction\",\"source\":\"publisher\",\"updated\":{\"date-parts\":[[2025,6,1]]}},"
+			+ "{\"DOI\":\"10.5555/retraction-1\",\"type\":\"retraction\",\"source\":\"retraction-watch\",\"updated\":{\"date-parts\":[[2026,2,9]]}}]},"
+			+ "{\"DOI\":\"10.5555/unirise-idx-disc\",\"updated-by\":[{\"type\":\"correction\",\"updated\":{\"date-parts\":[[2026,1,1]]}}]}]}}";
+		String countsRetracted = counts.replace("\"cited_by_count\":3,", "\"cited_by_count\":3,\"is_retracted\":true,");
+		lookup.useFetcher(url -> url.contains("api.crossref.org/works?filter=") ? notices : url.contains("works?filter=doi:") ? countsRetracted
 			: url.contains("unirise-idx-on") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "1234-5679\"]") : oa)
 			: url.contains("unirise-idx-off") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "0378-5955\"]") : oa)
 			: url.contains("unirise-idx-disc") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "2049-3630\"]") : oa) : null);
@@ -618,6 +625,7 @@ class InstitutionApiTest {
 		assertEquals("Submitted", list(data(office), "publications").stream().filter(r -> off.equals(r.get("id"))).findFirst().orElseThrow().get("status"));
 
 		// citations: counted from OpenAlex by DOI, carried on each publication for every role that sees it
+		assertEquals(200, api.call("POST", "/api/office/approvals/publications/" + off + "/review", office, "{\"decision\":\"Approved\"}").statusCode());
 		assertEquals(403, api.call("POST", "/api/office/citations/refresh", fac, null).statusCode());
 		var refreshed = api.call("POST", "/api/office/citations/refresh", office, null);
 		assertEquals(200, refreshed.statusCode(), refreshed.body());
@@ -638,6 +646,34 @@ class InstitutionApiTest {
 		assertFalse(offRec.containsKey("oaUrl") || offRec.containsKey("fwci") || offRec.containsKey("citedTop") || offRec.containsKey("citesByYear") || offRec.containsKey("topic") || offRec.containsKey("paperSdgs"), offRec.toString());   // nothing guessed; no unsafe link
 		assertTrue(list(data(fac), "publications").stream().anyMatch(r -> off.equals(r.get("id")) && ((Number) r.get("citedBy")).intValue() == 3));
 		assertFalse(list(data(fac), "publications").stream().anyMatch(r -> disc.equals(r.get("id")) && r.containsKey("citedBy")));   // OpenAlex has no count for it
+		// research integrity (2026-12-17): Top-Level Management only; the flag is never on the publication rows
+		assertEquals(403, api.call("GET", "/api/integrity", fac, null).statusCode());
+		assertEquals(403, api.call("GET", "/api/integrity", office, null).statusCode());
+		var integrity = api.call("GET", "/api/integrity", director(), null);
+		for (int i = 0; i < 50 && !integrity.body().contains("\"recordId\""); i++) { Thread.sleep(200); integrity = api.call("GET", "/api/integrity", director(), null); }   // checked after the count, in the background
+		assertEquals(200, integrity.statusCode(), integrity.body());
+		List<Map<String, Object>> flagged = list(JSON.readValue(integrity.body(), Map.class), "flagged");
+		var onFlag = flagged.stream().filter(f -> on.equals(f.get("recordId"))).findFirst().orElseThrow();
+		assertEquals("retraction", onFlag.get("notice"));   // the retraction, not the earlier correction
+		assertEquals("10.5555/retraction-1", onFlag.get("noticeDoi"));
+		assertEquals("2026-02-09", onFlag.get("noticeDate"));
+		assertEquals("retraction-watch", onFlag.get("source"));
+		assertEquals("Soil moisture sensing with low-cost probes", onFlag.get("title"));
+		var offFlag = flagged.stream().filter(f -> off.equals(f.get("recordId"))).findFirst().orElseThrow();
+		assertEquals("openalex", offFlag.get("source"));
+		assertEquals(true, offFlag.get("openAlexRetracted"));
+		assertFalse(flagged.stream().anyMatch(f -> disc.equals(f.get("recordId"))), "a correction is not an integrity notice");
+		assertFalse(integrity.body().contains("unirise-idx-disc"));
+		assertTrue(integrity.body().contains("\"checkedAt\":\"") && integrity.body().contains("\"papersWithDoi\":"), integrity.body());
+		for (Caller who : List.of(office, fac, director()))
+			assertFalse(api.call("GET", "/api/data", who, null).body().contains("retraction"), "no role sees the flag in its data");
+		// Crossref unreachable: the last result stays
+		String countsNow = countsRetracted;
+		lookup.useFetcher(url -> { if (url.contains("api.crossref.org")) throw new java.io.IOException("down"); return url.contains("works?filter=doi:") ? countsNow : null; });
+		assertEquals(200, api.call("POST", "/api/office/citations/refresh", office, null).statusCode());
+		Thread.sleep(1500);
+		assertEquals(2, list(JSON.readValue(api.call("GET", "/api/integrity", director(), null).body(), Map.class), "flagged").size());
+
 		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
 	}
 
