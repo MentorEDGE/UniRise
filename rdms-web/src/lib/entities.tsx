@@ -5,9 +5,9 @@ import { dateOf, fmtDate, inr, isSanctioned } from './analytics';
 import { GrantProgressBar } from '../components/grantProgress';
 import { PhotoStrip } from '../components/photos';
 import { fileUrl } from './store';
-import { OA_LABEL, fwciText } from './citations';
+import { OA_LABEL, fwciText, topicText } from './citations';
 import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, Publication, SeedMoney, StudentCollaboration } from './types';
-import { AWARD_CATEGORIES, INDUSTRY_PROJECT_TYPES, IP_TYPES, ipTypeLabel, statusLabel, STUDENT_COLLAB_TYPES } from './types';
+import { AWARD_CATEGORIES, INDUSTRY_PROJECT_TYPES, IP_TYPES, ipTypeLabel, SDGS, statusLabel, STUDENT_COLLAB_TYPES } from './types';
 
 export interface EntityConfig {
   kind: EntityKind;
@@ -56,6 +56,8 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
         ['Citations', typeof p.citedBy === 'number' ? `${p.citedBy} (OpenAlex, counted ${fmtDate(p.citedAt ?? '')})` : '—'],
         ...(typeof p.fwci === 'number' ? [['Field-weighted impact', fwciText(p.fwci)] as [string, ReactNode]] : []),
         ...(p.citedTop ? [['Citation rank', `Top ${p.citedTop}% of its field and year`] as [string, ReactNode]] : []),
+        ...(p.topic ? [['Research topic (OpenAlex)', topicText(p.topic)] as [string, ReactNode]] : []),
+        ...(p.paperSdgs?.length ? [['SDGs (OpenAlex)', p.paperSdgs.filter((n) => n >= 1 && n <= 17).map((n) => `SDG ${n} ${SDGS[n - 1].title}`).join('; ')] as [string, ReactNode]] : []),
         ...(p.oaStatus ? [['Open access (OpenAlex)', p.oaUrl && p.oaStatus !== 'closed' ? <>{OA_LABEL[p.oaStatus]} · <a href={p.oaUrl} target="_blank" rel="noreferrer">free full text ↗</a></> : OA_LABEL[p.oaStatus]] as [string, ReactNode]] : []),
         ['Quartile', p.quartile], ['Impact Factor', p.impactFactor || '—'], ['Open Access', yn(p.openAccess)], ['ERF Related', yn(p.erfRelated)],
         ['Project Reference', p.projectReference || 'No'], ['Authors', people(p.authors)], ['Full text', file(p, 'pdfName', p.pdfName)],

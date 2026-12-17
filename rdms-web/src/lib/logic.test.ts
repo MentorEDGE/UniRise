@@ -648,4 +648,16 @@ describe('citation metrics from the papers in UniRise (2026-12-16)', () => {
     expect(fwciText(1)).toMatch(/about the world average/);
     expect(fwciText(0.4)).toMatch(/below the world average/);
   });
+
+  it('groups papers by OpenAlex topic and field, and counts papers per SDG', async () => {
+    const { researchAreas, paperSdgCounts, topicText } = await import('./citations');
+    const ai = { name: 'Neural Networks', subfield: 'Artificial Intelligence', field: 'Computer Science' };
+    const a = researchAreas([{ topic: ai }, { topic: ai }, { topic: { name: 'COVID-19 Research', field: 'Medicine' } }, { topic: { name: 'Graph Mining', field: 'Computer Science' } }, {}]);
+    expect(a.classified).toBe(4);
+    expect(a.topics.map((t) => [t.name, t.papers])).toEqual([['Neural Networks', 2], ['COVID-19 Research', 1], ['Graph Mining', 1]]);
+    expect(a.fields).toEqual([{ name: 'Computer Science', papers: 3 }, { name: 'Medicine', papers: 1 }]);
+    expect(paperSdgCounts([{ paperSdgs: [3, 3, 9] }, { paperSdgs: [3] }, { paperSdgs: [18, 0] }, {}])).toEqual([{ n: 3, papers: 2 }, { n: 9, papers: 1 }]);
+    expect(topicText(ai)).toBe('Neural Networks (Artificial Intelligence, Computer Science)');
+    expect(topicText({ name: 'X' })).toBe('X');
+  });
 });

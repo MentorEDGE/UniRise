@@ -242,7 +242,17 @@ public class PublicationLookup {
 	 * rank among papers of its field and year (0 to 1); top: 1 or 10 when it is in the top 1% or 10% of those, else null;
 	 * byYear: citations in each of the last ten years; oaStatus and oaUrl: whether and where a free full text exists.
 	 */
-	public record Impact(int citedBy, Double fwci, Double percentile, Integer top, Map<Integer, Integer> byYear, String oaStatus, String oaUrl) {}
+	public record Impact(int citedBy, Double fwci, Double percentile, Integer top, Map<Integer, Integer> byYear, String oaStatus, String oaUrl,
+		Topic topic, List<Integer> sdgs) {}
+
+	/**
+	 * The paper's main research topic in OpenAlex's classification (2026-12-17), with the subfield, field and domain it
+	 * belongs to, e.g. Neural Networks and Applications / Artificial Intelligence / Computer Science / Physical Sciences.
+	 */
+	public record Topic(String name, String subfield, String field, String domain) {}
+
+	/** OpenAlex lists a goal from this score up; the same bar is kept here. */
+	static final double SDG_MIN_SCORE = 0.4;
 
 	private static final java.util.Set<String> OA_STATUSES = java.util.Set.of("diamond", "gold", "green", "hybrid", "bronze", "closed");
 
@@ -256,7 +266,7 @@ public class PublicationLookup {
 		for (int i = 0; i < clean.size(); i += CITATION_BATCH) {
 			List<String> part = clean.subList(i, Math.min(clean.size(), i + CITATION_BATCH));
 			String url = "https://api.openalex.org/works?filter=doi:" + String.join("%7C", part.stream().map(d -> URLEncoder.encode(d, StandardCharsets.UTF_8)).toList())
-				+ "&select=doi,cited_by_count,fwci,citation_normalized_percentile,counts_by_year,open_access&per-page=" + CITATION_BATCH
+				+ "&select=doi,cited_by_count,fwci,citation_normalized_percentile,counts_by_year,open_access,primary_topic,sustainable_development_goals&per-page=" + CITATION_BATCH
 				+ (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
 			JsonNode res;
 			try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("OpenAlex could not be reached. Try again later."); }
@@ -285,8 +295,22 @@ public class PublicationLookup {
 		if (!OA_STATUSES.contains(status)) status = null;
 		String link = oa.path("oa_url").asString("").trim();
 		if (!link.matches("(?i)^https?://\\S{4,2000}$") || "closed".equals(status)) link = null;
-		return new Impact(w.path("cited_by_count").asInt(), fwci, pct, top, byYear, status, link);
+		JsonNode t = w.path("primary_topic");
+		String topicName = text(t.path("display_name"));
+		Topic topic = topicName.isEmpty() ? null : new Topic(topicName, text(t.path("subfield").path("display_name")), text(t.path("field").path("display_name")), text(t.path("domain").path("display_name")));
+		java.util.TreeSet<Integer> goals = new java.util.TreeSet<>();
+		for (JsonNode g : w.path("sustainable_development_goals")) {
+			var m = Pattern.compile("/sdg/(\\d{1,2})$").matcher(g.path("id").asString(""));
+			if (m.find() && g.path("score").isNumber() && g.path("score").asDouble() >= SDG_MIN_SCORE) {
+				int n = Integer.parseInt(m.group(1));
+				if (n >= 1 && n <= 17) goals.add(n);
+			}
+		}
+		return new Impact(w.path("cited_by_count").asInt(), fwci, pct, top, byYear, status, link, topic, List.copyOf(goals));
 	}
+
+	/** A short text from OpenAlex, cleaned; "" when missing. */
+	private static String text(JsonNode n) { String x = clean(n.asString("")); return x.length() > 200 ? x.substring(0, 200) : x; }
 
 	private static JsonNode byName(List<JsonNode> oa, String family) {
 		String f = Checks.norm(family);

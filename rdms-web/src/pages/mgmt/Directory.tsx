@@ -20,7 +20,8 @@ const SORTS = [
 ] as const;
 type SortId = (typeof SORTS)[number]['id'];
 
-interface Entry { f: Faculty; b?: Biodata; text: string; pubCount: number; industry: boolean }
+/** pubTopics / pubSdgs: OpenAlex's topics and UN goals of the person's accepted papers (2026-12-17). */
+interface Entry { f: Faculty; b?: Biodata; text: string; pubCount: number; industry: boolean; pubTopics: string[]; pubSdgs: number[] }
 
 /** Who a search is for (Melbourne-style entry points); each maps to a filter on the profiles. */
 const AVAIL: Record<string, { label: string; hint: string; test: (e: Entry) => boolean }> = {
@@ -69,33 +70,43 @@ export function FacultySearch() {
     if (next.length) p.set('sdg', next.join(',')); else p.delete('sdg');
   });
 
-  // Everything a search can match: identity, department, profile text, SDGs and approved publication titles.
+  // Everything a search can match: identity, department, profile text, SDGs, approved publication titles and their
+  // OpenAlex topics.
   const entries = useMemo<Entry[]>(() => {
     const bio = new Map(db.biodata.map((b) => [b.facultyId, b]));
     const pubs = new Map<string, string[]>();
+    const topics = new Map<string, Set<string>>();
+    const goals = new Map<string, Set<number>>();
     for (const p of db.publications) {
       if (p.status !== 'Approved') continue;
-      for (const id of creditedFaculty('publications', p)) pubs.set(id, [...(pubs.get(id) ?? []), `${p.title} ${p.venue}`]);
+      for (const id of creditedFaculty('publications', p)) {
+        pubs.set(id, [...(pubs.get(id) ?? []), `${p.title} ${p.venue} ${p.topic ? `${p.topic.name} ${p.topic.subfield ?? ''} ${p.topic.field ?? ''}` : ''}`]);
+        if (p.topic?.name) topics.set(id, (topics.get(id) ?? new Set()).add(p.topic.name));
+        for (const n of p.paperSdgs ?? []) if (n >= 1 && n <= 17) goals.set(id, (goals.get(id) ?? new Set()).add(n));
+      }
     }
     return db.faculty.map((f) => {
       const b = bio.get(f.id);
       const text = [f.title, f.name, f.id, f.email, f.designation, f.department, f.orcid, f.scopusId, b?.summary, b?.researchInterests, b?.expertise, b?.keywords, b?.primaryInterest, ...(b?.teaching ?? []).map((c) => `${c.code} ${c.title}`), ...(b?.engagement ?? []).map((x) => `${x.role} ${x.organisation}`),
         ...(b?.sdgs ?? []).map((n) => `sdg ${n} ${SDGS[n - 1].title}`), ...(pubs.get(f.id) ?? [])].join(' \n ').toLowerCase();
       const industry = (b?.engagement ?? []).some((x) => x.type === 'Industry / advisory') || (db.ipr ?? []).some((x) => x.status === 'Approved' && x.facultyId === f.id && x.licensed);
-      return { f, b, text, pubCount: pubs.get(f.id)?.length ?? 0, industry };
+      const pubSdgs = [...(goals.get(f.id) ?? [])];
+      return { f, b, text: `${text} \n ${pubSdgs.map((n) => `sdg ${n} ${SDGS[n - 1].title}`).join(' \n ').toLowerCase()}`, pubCount: pubs.get(f.id)?.length ?? 0, industry, pubTopics: [...(topics.get(f.id) ?? [])], pubSdgs };
     });
   }, [db]);
 
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   const base = entries.filter((e) => (inactive || e.f.active) && terms.every((t) => e.text.includes(t)));
-  const bySdg = (e: Entry) => !sdgs.length || sdgs.some((n) => e.b?.sdgs.includes(n));
+  // A goal links a person through their profile or through an accepted paper OpenAlex maps to it.
+  const hasSdg = (e: Entry, n: number) => !!e.b?.sdgs.includes(n) || e.pubSdgs.includes(n);
+  const bySdg = (e: Entry) => !sdgs.length || sdgs.some((n) => hasSdg(e, n));
   const byDept = (e: Entry) => (!depts.length || depts.includes(e.f.department)) && (!schoolsSel.length || schoolsSel.includes(schoolOf(db.settings, e.f.department)));
   const byDesig = (e: Entry) => !desigs.length || desigs.includes(e.f.designation ?? '');
   const availCount = (a: string) => base.filter((e) => bySdg(e) && byDept(e) && byDesig(e) && AVAIL[a].test(e)).length;
   const byAvail = (e: Entry) => avail.every((a) => AVAIL[a].test(e));
   const results = base.filter((e) => bySdg(e) && byDept(e) && byDesig(e) && byAvail(e));
   // Each facet counts the faculty that would match if that option were ticked, given the other filters.
-  const sdgCount = (n: number) => base.filter((e) => byDept(e) && byDesig(e) && byAvail(e) && e.b?.sdgs.includes(n)).length;
+  const sdgCount = (n: number) => base.filter((e) => byDept(e) && byDesig(e) && byAvail(e) && hasSdg(e, n)).length;
   const deptCount = (d: string) => base.filter((e) => bySdg(e) && byDesig(e) && byAvail(e) && e.f.department === d).length;
   const schoolCount = (sc: string) => base.filter((e) => bySdg(e) && byDesig(e) && byAvail(e) && schoolOf(db.settings, e.f.department) === sc).length;
   // A blank designation is listed last, under a readable label, instead of as an empty checkbox.
@@ -125,7 +136,7 @@ export function FacultySearch() {
 
   const exportCsv = () => downloadCsv('faculty_search', ['Employee Code', 'Title', 'Name', 'Designation', 'Department', 'Email', 'ORCID', 'Areas of expertise', 'Research interests', 'SDGs', 'Approved publications'],
     sorted.map((e) => [e.f.id, e.f.title, e.f.name, e.f.designation, e.f.department, e.f.email, e.f.orcid, e.b?.expertise ?? '', e.b?.researchInterests ?? '',
-      (e.b?.sdgs ?? []).map((n) => `SDG ${n}`).join('; '), e.pubCount]));
+      [...new Set([...(e.b?.sdgs ?? []), ...e.pubSdgs])].sort((x, y) => x - y).map((n) => `SDG ${n}`).join('; '), e.pubCount]));
 
   return (
     <div className="dir">
@@ -195,9 +206,11 @@ export function FacultySearch() {
             ))}
             <button type="button" className="link-btn facet-more" onClick={() => setMoreSdg(!moreSdg)} aria-expanded={moreSdg}>{moreSdg ? 'Show fewer goals' : 'Show all 17 goals'}</button>
             {sdgs.length > 1 && <p className="hint">Showing faculty linked to any of the selected goals.</p>}
+            <p className="hint">Linked through their profile, or through an accepted paper OpenAlex maps to the goal.</p>
           </FacetGroup>
 
           <TopicBrowser entries={entries} onPick={(t) => { setDraft(t); update((p) => { p.set('q', t); p.delete('avail'); }); toResults(); }} />
+          <TopicBrowser papers entries={entries} onPick={(t) => { setDraft(t); update((p) => { p.set('q', t); p.delete('avail'); }); toResults(); }} />
 
           {isOffice && (
             <FacetGroup title="Former faculty" selected={inactive ? 1 : 0} defaultOpen>
@@ -300,21 +313,22 @@ function PortalCounts() {
 }
 
 /** Every area of expertise and keyword in the directory, with how many faculty list it. */
-function TopicBrowser({ entries, onPick }: { entries: Entry[]; onPick: (t: string) => void }) {
+/** Topics to browse: from profiles (expertise and keywords), or, with `papers`, OpenAlex's topics of accepted papers. */
+function TopicBrowser({ entries, onPick, papers = false }: { entries: Entry[]; onPick: (t: string) => void; papers?: boolean }) {
   const [all, setAll] = useState(false);
   const topics = useMemo(() => {
     const m = new Map<string, { label: string; n: number }>();
     for (const e of entries) {
       if (!e.f.active) continue;
-      const mine = new Set([...splitList(e.b?.expertise), ...splitList(e.b?.keywords), ...(e.b?.primaryInterest ? [e.b.primaryInterest] : [])].map((t) => t.trim()).filter(Boolean));
+      const mine = new Set((papers ? e.pubTopics : [...splitList(e.b?.expertise), ...splitList(e.b?.keywords), ...(e.b?.primaryInterest ? [e.b.primaryInterest] : [])]).map((t) => t.trim()).filter(Boolean));
       for (const t of mine) { const k = t.toLowerCase(); const cur = m.get(k); m.set(k, { label: cur?.label ?? t, n: (cur?.n ?? 0) + 1 }); }
     }
     return [...m.values()].sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
-  }, [entries]);
+  }, [entries, papers]);
   if (!topics.length) return null;
   const shown = all ? topics : topics.slice(0, 10);
   return (
-    <FacetGroup title="Browse by topic" note={`${topics.length}`} className="dir-topics" id="dir-topics">
+    <FacetGroup title={papers ? 'Research topics from publications' : 'Browse by topic'} note={`${topics.length}`} className="dir-topics" id={papers ? 'dir-paper-topics' : 'dir-topics'}>
       <ul>{shown.map((t) => <li key={t.label}><button type="button" onClick={() => onPick(t.label)}>{t.label.charAt(0).toUpperCase() + t.label.slice(1)} <span>{t.n}</span></button></li>)}</ul>
       {topics.length > 10 && <button type="button" className="link-btn facet-more" onClick={() => setAll(!all)}>{all ? 'Show fewer topics' : `Show all ${topics.length} topics`}</button>}
     </FacetGroup>

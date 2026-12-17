@@ -590,7 +590,9 @@ class InstitutionApiTest {
 		String counts = "{\"results\":[{\"doi\":\"https://doi.org/10.5555/unirise-idx-on\",\"cited_by_count\":12,\"fwci\":2.4567,"
 			+ "\"citation_normalized_percentile\":{\"value\":0.93,\"is_in_top_1_percent\":false,\"is_in_top_10_percent\":true},"
 			+ "\"counts_by_year\":[{\"year\":2026,\"cited_by_count\":7},{\"year\":2025,\"cited_by_count\":5}],"
-			+ "\"open_access\":{\"is_oa\":true,\"oa_status\":\"green\",\"oa_url\":\"https://repo.example.org/p.pdf\"}},{\"doi\":\"https://doi.org/10.5555/unirise-idx-off\",\"cited_by_count\":3,\"fwci\":null,"
+			+ "\"open_access\":{\"is_oa\":true,\"oa_status\":\"green\",\"oa_url\":\"https://repo.example.org/p.pdf\"},"
+			+ "\"primary_topic\":{\"display_name\":\"Soil Moisture and Remote Sensing\",\"subfield\":{\"display_name\":\"Earth-Surface Processes\"},\"field\":{\"display_name\":\"Earth and Planetary Sciences\"},\"domain\":{\"display_name\":\"Physical Sciences\"}},"
+			+ "\"sustainable_development_goals\":[{\"id\":\"https://metadata.un.org/sdg/2\",\"display_name\":\"Zero hunger\",\"score\":0.71},{\"id\":\"https://metadata.un.org/sdg/6\",\"score\":0.2}]},{\"doi\":\"https://doi.org/10.5555/unirise-idx-off\",\"cited_by_count\":3,\"fwci\":null,"
 			+ "\"open_access\":{\"is_oa\":false,\"oa_status\":\"closed\",\"oa_url\":\"javascript:alert(1)\"}}]}";
 		lookup.useFetcher(url -> url.contains("works?filter=doi:") ? counts
 			: url.contains("unirise-idx-on") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "1234-5679\"]") : oa)
@@ -629,9 +631,11 @@ class InstitutionApiTest {
 		assertEquals(Map.of("2025", 5, "2026", 7), onRec.get("citesByYear"));
 		assertEquals("green", onRec.get("oaStatus"));
 		assertEquals("https://repo.example.org/p.pdf", onRec.get("oaUrl"));
+		assertEquals(Map.of("name", "Soil Moisture and Remote Sensing", "subfield", "Earth-Surface Processes", "field", "Earth and Planetary Sciences", "domain", "Physical Sciences"), onRec.get("topic"));
+		assertEquals(List.of(2), onRec.get("paperSdgs"));   // SDG 6 scored below OpenAlex's bar
 		var offRec = list(data(office), "publications").stream().filter(r -> off.equals(r.get("id"))).findFirst().orElseThrow();
 		assertEquals("closed", offRec.get("oaStatus"));
-		assertFalse(offRec.containsKey("oaUrl") || offRec.containsKey("fwci") || offRec.containsKey("citedTop") || offRec.containsKey("citesByYear"), offRec.toString());   // nothing guessed; no unsafe link
+		assertFalse(offRec.containsKey("oaUrl") || offRec.containsKey("fwci") || offRec.containsKey("citedTop") || offRec.containsKey("citesByYear") || offRec.containsKey("topic") || offRec.containsKey("paperSdgs"), offRec.toString());   // nothing guessed; no unsafe link
 		assertTrue(list(data(fac), "publications").stream().anyMatch(r -> off.equals(r.get("id")) && ((Number) r.get("citedBy")).intValue() == 3));
 		assertFalse(list(data(fac), "publications").stream().anyMatch(r -> disc.equals(r.get("id")) && r.containsKey("citedBy")));   // OpenAlex has no count for it
 		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });

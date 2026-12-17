@@ -191,7 +191,7 @@ public class Records {
 		if (!pubs.isEmpty()) {
 			Map<String, Map<String, Object>> byId = new HashMap<>();
 			for (var m : rows) byId.put((String) m.get("id"), m);
-			db.sql("SELECT record_id, cited_by, fetched_at, fwci, percentile, top_percent, by_year::text AS by_year, oa_status, oa_url FROM publication_citation WHERE record_id IN (:ids)")
+			db.sql("SELECT record_id, cited_by, fetched_at, fwci, percentile, top_percent, by_year::text AS by_year, oa_status, oa_url, topic, subfield, field, domain, sdgs FROM publication_citation WHERE record_id IN (:ids)")
 				.param("ids", pubs).query((r, n) -> {
 				Map<String, Object> m = byId.get(r.getString("record_id"));
 				m.put("citedBy", (long) r.getInt("cited_by"));
@@ -204,6 +204,19 @@ public class Records {
 				if (!years.isEmpty()) m.put("citesByYear", years);
 				if (r.getString("oa_status") != null) m.put("oaStatus", r.getString("oa_status"));
 				if (r.getString("oa_url") != null) m.put("oaUrl", r.getString("oa_url"));
+				// Research topic and UN SDGs (2026-12-17)
+				if (r.getString("topic") != null) {
+					Map<String, Object> t = new LinkedHashMap<>();
+					t.put("name", r.getString("topic"));
+					for (String k : List.of("subfield", "field", "domain")) if (r.getString(k) != null) t.put(k, r.getString(k));
+					m.put("topic", t);
+				}
+				java.sql.Array goals = r.getArray("sdgs");
+				if (goals != null) {
+					List<Long> list = new ArrayList<>();
+					for (Object g : (Object[]) goals.getArray()) list.add(((Number) g).longValue());
+					if (!list.isEmpty()) m.put("paperSdgs", list);
+				}
 				return null;
 			}).list();
 		}

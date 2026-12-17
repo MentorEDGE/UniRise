@@ -1,4 +1,4 @@
-import type { OaStatus, Publication } from './types';
+import type { OaStatus, PaperTopic, Publication } from './types';
 
 /**
  * Citation metrics worked out from the publications recorded in UniRise (2026-12-16): each paper's citation count
@@ -58,3 +58,35 @@ export function fwciText(n: number): string {
   if (n > 0.95) return `${x}: about the world average for its field and year`;
   return `${x}: below the world average for its field and year (1.00)`;
 }
+
+/**
+ * Research areas from the papers' OpenAlex topics (2026-12-17): each topic and field with how many papers it covers,
+ * most papers first (ties by name).
+ */
+export function researchAreas(pubs: { topic?: PaperTopic }[]) {
+  const topics = new Map<string, { name: string; field: string; papers: number }>();
+  const fields = new Map<string, number>();
+  for (const p of pubs) {
+    if (!p.topic?.name) continue;
+    const t = topics.get(p.topic.name) ?? { name: p.topic.name, field: p.topic.field ?? '', papers: 0 };
+    t.papers++;
+    topics.set(p.topic.name, t);
+    if (p.topic.field) fields.set(p.topic.field, (fields.get(p.topic.field) ?? 0) + 1);
+  }
+  const order = <T extends { papers: number; name: string }>(a: T, z: T) => z.papers - a.papers || a.name.localeCompare(z.name);
+  return {
+    topics: [...topics.values()].sort(order),
+    fields: [...fields].map(([name, papers]) => ({ name, papers })).sort(order),
+    classified: pubs.filter((p) => p.topic?.name).length,
+  };
+}
+
+/** How many papers OpenAlex maps to each UN Sustainable Development Goal, goal order. */
+export function paperSdgCounts(pubs: { paperSdgs?: number[] }[]): { n: number; papers: number }[] {
+  const by = new Map<number, number>();
+  for (const p of pubs) for (const n of new Set(p.paperSdgs ?? [])) if (Number.isInteger(n) && n >= 1 && n <= 17) by.set(n, (by.get(n) ?? 0) + 1);
+  return [...by].sort((a, z) => a[0] - z[0]).map(([n, papers]) => ({ n, papers }));
+}
+
+/** A topic on one line: "Neural Networks and Applications (Artificial Intelligence, Computer Science)". */
+export const topicText = (t: PaperTopic) => `${t.name}${t.subfield || t.field ? ` (${[t.subfield, t.field].filter(Boolean).join(', ')})` : ''}`;

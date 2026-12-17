@@ -352,7 +352,13 @@ export interface Publication extends Base {
   /** Open-access status found by OpenAlex, and where the free full text is. */
   oaStatus?: OaStatus;
   oaUrl?: string;
+  /** The paper's main research topic in OpenAlex's classification, with its subfield, field and domain (2026-12-17). */
+  topic?: PaperTopic;
+  /** UN Sustainable Development Goals OpenAlex maps the paper to (1–17). */
+  paperSdgs?: number[];
 }
+
+export interface PaperTopic { name: string; subfield?: string; field?: string; domain?: string }
 
 export type OaStatus = 'diamond' | 'gold' | 'green' | 'hybrid' | 'bronze' | 'closed';
 

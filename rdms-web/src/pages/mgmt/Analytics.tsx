@@ -4,8 +4,9 @@ import { BarCard, LineCard, RankList, useQuartileColors } from '../../components
 import { Attainment, DataTable, Field, Input, PageTitle, Panel, Tabs } from '../../components/ui';
 import type { Column } from '../../components/ui';
 import {
-  dateOf, facultyStats, fmtDate, lakh, pct, plural, trend, uniqueCounts,
+  dateOf, facultyStats, fmtDate, inRange, lakh, pct, plural, trend, uniqueCounts,
 } from '../../lib/analytics';
+import { creditedFaculty } from '../../lib/domain';
 import type { FacultyStats, TrendRow } from '../../lib/analytics';
 import { joinPresent } from '../../lib/analytics';
 import { useStore } from '../../lib/store';
@@ -193,7 +194,7 @@ export function FacultyPerformance() {
   const { db } = useStore();
   const { filter, bar, years, ay } = useAnalyticsFilter();
   const [q, setQ] = useState('');
-  const [view, setView] = useState<'dist' | 'desig' | 'dept' | 'top' | 'year' | 'sdg'>('dept');
+  const [view, setView] = useState<'dist' | 'desig' | 'dept' | 'top' | 'year' | 'sdg' | 'fields'>('dept');
   const all = useMemo(() => facultyStats(db, filter), [db, filter]);
   // The name / expertise search narrows both the graphs and the table.
   const stats = useMemo(() => {
@@ -210,11 +211,17 @@ export function FacultyPerformance() {
   const top = [...stats].sort((a, b) => b.score - a.score).slice(0, 10).map((s) => ({ name: s.faculty.name, score: s.score, pubs: s.publications }));
   const ids = new Set(stats.map((s) => s.faculty.id));
   const byYear = useMemo(() => trend(db, filter.department, [...years].sort().slice(-6)), [db, filter.department, years]);
+  // Accepted papers of the faculty in the selection, in the period: for the OpenAlex SDG and field counts (2026-12-17).
+  const selPubs = db.publications.filter((p) => p.status === 'Approved' && inRange(dateOf('publications', p), filter) && creditedFaculty('publications', p).some((id) => ids.has(id)));
   const sdg = SDGS.map((g) => {
     const fac = stats.filter((s) => db.biodata.find((b) => b.facultyId === s.faculty.id)?.sdgs?.includes(g.n));
-    return { g: `SDG ${g.n}`, faculty: fac.length, pubs: fac.reduce((a, x) => a + x.publications, 0) };
-  }).filter((r) => r.faculty);
-  const tabs: [typeof view, string][] = [['dept', 'Department comparison'], ['top', 'Top faculty'], ['year', 'Output by year'], ['dist', 'Score distribution'], ['desig', 'By designation'], ['sdg', 'SDG contribution']];
+    return { g: `SDG ${g.n}`, faculty: fac.length, pubs: fac.reduce((a, x) => a + x.publications, 0), mapped: selPubs.filter((p) => p.paperSdgs?.includes(g.n)).length };
+  }).filter((r) => r.faculty || r.mapped);
+  const fieldCount = new Map<string, number>();
+  for (const p of selPubs) if (p.topic?.field) fieldCount.set(p.topic.field, (fieldCount.get(p.topic.field) ?? 0) + 1);
+  const fields = [...fieldCount].map(([field, papers]) => ({ field, papers })).sort((a, z) => z.papers - a.papers || a.field.localeCompare(z.field)).slice(0, 12);
+  const classified = selPubs.filter((p) => p.topic?.field).length;
+  const tabs: [typeof view, string][] = [['dept', 'Department comparison'], ['top', 'Top faculty'], ['year', 'Output by year'], ['dist', 'Score distribution'], ['desig', 'By designation'], ['sdg', 'SDG contribution'], ['fields', 'Research fields']];
   return (
     <>
       <PageTitle sub="Each faculty member's approved activity and weighted score, with department comparisons.">Faculty Performance</PageTitle>
@@ -238,7 +245,8 @@ export function FacultyPerformance() {
           {view === 'year' && <BarCard title="Research output by academic year" sub={unitLabel(filter.department) || 'All departments'} data={byYear} xKey="ay" xLabel="Academic year" stacked series={[{ key: 'journal', label: 'Journal' }, { key: 'confPaper', label: 'Conference paper' }, { key: 'bookChapter', label: 'Book / chapter' }, { key: 'proposals', label: 'Grant proposals' }]} height={280} />}
           {view === 'dist' && <BarCard title="Score distribution" sub="Number of faculty in each score band" data={buckets} xKey="range" xLabel="Score band" series={[{ key: 'faculty', label: 'Faculty' }]} height={280} />}
           {view === 'desig' && <BarCard title="Average by designation" data={byDesig} xKey="d" xLabel="Designation" series={[{ key: 'score', label: 'Avg score' }, { key: 'pubs', label: 'Avg publications' }]} fmt={nf} height={280} />}
-          {view === 'sdg' && (sdg.length ? <BarCard title="SDG-wise research contribution" sub="Faculty listing each goal on their approved profile, and their publications in the period" data={sdg} xKey="g" xLabel="Goal" series={[{ key: 'faculty', label: 'Faculty' }, { key: 'pubs', label: 'Publications' }]} height={280} /> : <p className="muted ins-empty">No faculty in this selection list an SDG on their approved profile.</p>)}
+          {view === 'sdg' && (sdg.length ? <BarCard title="SDG-wise research contribution" sub="Faculty listing each goal on their approved profile and their publications in the period; and accepted papers in the period that OpenAlex maps to the goal from their content" data={sdg} xKey="g" xLabel="Goal" series={[{ key: 'faculty', label: 'Faculty (profile)' }, { key: 'pubs', label: 'Their publications' }, { key: 'mapped', label: 'Papers mapped by OpenAlex' }]} height={280} /> : <p className="muted ins-empty">No faculty in this selection list an SDG on their approved profile, and OpenAlex maps none of their papers in the period to a goal.</p>)}
+          {view === 'fields' && (fields.length ? <BarCard title="Research fields" sub={`Accepted papers in the period by OpenAlex field, from each paper’s main topic: ${classified} of ${selPubs.length} paper${selPubs.length === 1 ? '' : 's'} classified${fieldCount.size > 12 ? '; the 12 largest fields shown' : ''}`} data={fields} xKey="field" xLabel="Field" horizontal series={[{ key: 'papers', label: 'Papers' }]} height={Math.max(200, fields.length * 34 + 40)} /> : <p className="muted ins-empty">None of the accepted papers in this selection has been classified by OpenAlex yet. Papers need a DOI; the count runs daily.</p>)}
         </div>
         <p className="ins-note">{ids.size} faculty in the selection. Graphs and table follow the academic year, department and faculty search above.</p>
       </section>

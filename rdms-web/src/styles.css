@@ -596,6 +596,14 @@ a.tag:hover { border-color: var(--accent); }
 .rp-sdgs li { display: flex; align-items: center; gap: 14px; }
 .rp-sdgs .sdg-icon { border-radius: 6px; }
 .rp-sdgs li > span:not(.sdg-icon) { display: flex; flex-direction: column; }
+/* OpenAlex research areas and paper-based SDGs on the profile (2026-12-17). */
+.rp-sdg-pubs { margin-top: 26px; }
+.rp-sdg-pubs h3 { font-size: 18px; font-weight: 600; margin: 0 0 6px; }
+.rp-sdgs li small { font-size: 13px; }
+.rp-fields { color: var(--ink-2); margin: 0 0 12px; }
+.rp-topics { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.rp-topics li { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); border-radius: 999px; padding: 5px 6px 5px 14px; background: var(--card); font-size: 14px; }
+.rp-topic-n { min-width: 22px; text-align: center; border-radius: 999px; background: var(--secondary); font-size: 12px; padding: 1px 7px; color: var(--secondary-fg); font-variant-numeric: tabular-nums; }
 .rp-list { list-style: none; margin: 0; padding: 0; }
 .rp-list > li { padding: 14px 0; border-bottom: 1px solid var(--border); }
 .rp-list > li:last-child { border-bottom: 0; }

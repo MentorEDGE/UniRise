@@ -9,7 +9,7 @@ import { Alert, Field, Input, Modal, Panel, Select, useToast } from '../../compo
 import { activityByYear, ActivitySpark, Avatar, SdgIcon, resolveHighlights, splitList } from '../../components/research';
 import { SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
 import { creditedFaculty } from '../../lib/domain';
-import { OA_LABEL, citationMetrics } from '../../lib/citations';
+import { OA_LABEL, citationMetrics, paperSdgCounts, researchAreas } from '../../lib/citations';
 import type { CitationMetrics } from '../../lib/citations';
 import { saveFaculty, useStore } from '../../lib/store';
 import type { EntityKind, Faculty, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../../lib/types';
@@ -84,6 +84,8 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
   const tagLink = (t: string) => (isMgmt ? <Link to={`/faculty?q=${encodeURIComponent(t)}`}>{t}</Link> : <span>{t}</span>);
   const highlights = resolveHighlights(db, facultyId, b?.highlights ?? []);
   const auto = citationMetrics(data.pubs);
+  const areas = researchAreas(data.pubs);
+  const pubSdgs = paperSdgCounts(data.pubs);
   const hasMetrics = scholar.citations != null || scholar.hIndex != null || scholar.i10Index != null;
   const tabs: { id: Tab; label: string; n?: number; icon: ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: I.person },
@@ -209,8 +211,24 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
               {b?.sdgs.length ? (
                 <ul className="rp-sdgs">{b.sdgs.map((n) => <li key={n}><SdgIcon n={n} size={64} /><span><b>SDG {n}</b>{SDGS[n - 1].title}</span></li>)}</ul>
               ) : <p className="muted">No goals have been added to this profile yet.</p>}
+              {pubSdgs.length > 0 && (
+                <div className="rp-sdg-pubs">
+                  <h3>From accepted publications</h3>
+                  <p className="rp-sdg-lead">Goals OpenAlex maps this researcher’s accepted papers to, from each paper’s content. Updated daily.</p>
+                  <ul className="rp-sdgs">{pubSdgs.map((g) => <li key={g.n}><SdgIcon n={g.n} size={48} /><span><b>SDG {g.n}</b>{SDGS[g.n - 1].title}<small className="muted">{g.papers} paper{g.papers === 1 ? '' : 's'}</small></span></li>)}</ul>
+                </div>
+              )}
             </Section>
             {auto.counted > 0 && (auto.meanFwci != null || auto.oaKnown > 0 || auto.byYear.length > 0) && <ImpactSection m={auto} />}
+            {areas.topics.length > 0 && (
+              <Section icon={I.network} title="Research areas" sub={`From OpenAlex’s classification of ${areas.classified} accepted paper${areas.classified === 1 ? '' : 's'}, by each paper’s main topic.`}>
+                {areas.fields.length > 0 && <p className="rp-fields"><b>Fields:</b> {areas.fields.map((x) => `${x.name} (${x.papers})`).join(' · ')}</p>}
+                <ul className="rp-topics">{areas.topics.slice(0, 12).map((t) => (
+                  <li key={t.name} title={t.field ? `${t.name}, in ${t.field}` : t.name}>{tagLink(t.name)}<span className="rp-topic-n">{t.papers}</span></li>
+                ))}</ul>
+                {areas.topics.length > 12 && <p className="muted">and {areas.topics.length - 12} more topic{areas.topics.length - 12 === 1 ? '' : 's'}</p>}
+              </Section>
+            )}
             {data.pubs.length > 0 && (
               <Section icon={I.book} title="Recent research outputs">
                 <ol className="rp-list">{data.pubs.slice(0, 5).map((p) => <PubItem key={p.id} p={p} onOpen={() => setOpen({ kind: 'publications', id: p.id })} />)}</ol>

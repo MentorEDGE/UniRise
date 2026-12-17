@@ -17,7 +17,7 @@ import org.springframework.stereotype.Service;
 /**
  * Citation counts of publications (2026-12-16), from OpenAlex by each paper's DOI, refreshed once a day, so faculty no
  * longer copy citation numbers by hand; since 2026-12-17 also each paper's field-weighted impact, citation percentile,
- * citations per year and open-access status, from the same request. Counted per paper recorded in UniRise (not from an author profile, which the
+ * citations per year and open-access status, and its research topic and UN SDGs, from the same request. Counted per paper recorded in UniRise (not from an author profile, which the
  * sources sometimes merge with someone else's); the website works out each faculty member's citations, h-index and
  * i10-index from these. Only DOIs are sent.
  */
@@ -61,16 +61,22 @@ public class Citations {
 			if (m == null) { gone.add(e.getKey()); continue; }
 			counted++;
 			db.sql("""
-				INSERT INTO publication_citation(record_id, doi, cited_by, fwci, percentile, top_percent, by_year, oa_status, oa_url, fetched_at)
-				VALUES (:id, :doi, :n, :fwci, :pct, :top, CAST(:years AS jsonb), :oa, :url, now())
+				INSERT INTO publication_citation(record_id, doi, cited_by, fwci, percentile, top_percent, by_year, oa_status, oa_url, topic, subfield, field, domain, sdgs, fetched_at)
+				VALUES (:id, :doi, :n, :fwci, :pct, :top, CAST(:years AS jsonb), :oa, :url, :topic, :subfield, :field, :domain, CAST(:sdgs AS smallint[]), now())
 				ON CONFLICT (record_id) DO UPDATE SET doi = EXCLUDED.doi, cited_by = EXCLUDED.cited_by, fwci = EXCLUDED.fwci, percentile = EXCLUDED.percentile,
-					top_percent = EXCLUDED.top_percent, by_year = EXCLUDED.by_year, oa_status = EXCLUDED.oa_status, oa_url = EXCLUDED.oa_url, fetched_at = EXCLUDED.fetched_at""")
+					top_percent = EXCLUDED.top_percent, by_year = EXCLUDED.by_year, oa_status = EXCLUDED.oa_status, oa_url = EXCLUDED.oa_url,
+					topic = EXCLUDED.topic, subfield = EXCLUDED.subfield, field = EXCLUDED.field, domain = EXCLUDED.domain, sdgs = EXCLUDED.sdgs, fetched_at = EXCLUDED.fetched_at""")
 				.param("id", e.getKey()).param("doi", e.getValue()).param("n", m.citedBy()).param("fwci", m.fwci()).param("pct", m.percentile())
-				.param("top", m.top()).param("years", Json.write(m.byYear())).param("oa", m.oaStatus()).param("url", m.oaUrl()).update();
+				.param("top", m.top()).param("years", Json.write(m.byYear())).param("oa", m.oaStatus()).param("url", m.oaUrl())
+				.param("topic", m.topic() == null ? null : m.topic().name()).param("subfield", blank(m.topic() == null ? null : m.topic().subfield()))
+				.param("field", blank(m.topic() == null ? null : m.topic().field())).param("domain", blank(m.topic() == null ? null : m.topic().domain()))
+				.param("sdgs", "{" + String.join(",", m.sdgs().stream().map(String::valueOf).toList()) + "}").update();
 		}
 		// A count kept for a DOI that changed or that OpenAlex no longer knows would be someone else's.
 		if (!gone.isEmpty()) db.sql("DELETE FROM publication_citation WHERE record_id IN (:ids)").param("ids", gone).update();
 		db.sql("DELETE FROM publication_citation c USING record r WHERE r.id = c.record_id AND (r.status = 'Draft' OR coalesce(r.data->>'doi', '') = '')").update();
 		return Json.of("papers", (long) doiOf.size(), "found", (long) counted);
 	}
+
+	private static String blank(String s) { return s == null || s.isEmpty() ? null : s; }
 }
