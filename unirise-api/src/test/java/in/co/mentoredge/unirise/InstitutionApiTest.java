@@ -564,6 +564,65 @@ class InstitutionApiTest {
 		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
 	}
 
+	@Test
+	void indexingIsConfirmedFromTheJournalListsAndCitationsAreCounted() throws Exception { // 2026-12-16
+		setup();
+		// the platform operator loads the Scopus list (a CSV saved from Elsevier's Excel file, Excel's lost zeros and all)
+		String scopus = "Sourcerecord ID,Source Title,Print-ISSN,E-ISSN,Active or Inactive,Titles discontinued by Scopus due to quality issues\n"
+			+ "1,Journal of Field Sensing,12345679,,Active,\n2,Nature,280836,14764687,Active,\n3,\"Quick Results, International\",20493630,,Inactive,Discontinued in 2024\n";
+		java.util.function.BiFunction<String, String, java.net.http.HttpResponse<String>> load = (path, body) -> {
+			try {
+				return TestApi.HTTP.send(java.net.http.HttpRequest.newBuilder(URI.create(api.url(path))).header("X-Admin-Key", TestApi.OPERATOR).header("Content-Type", "text/csv")
+					.POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+			} catch (Exception e) { throw new RuntimeException(e); }
+		};
+		var loaded = load.apply("/api/platform/journal-lists/scopus?name=scopus-2026-12.csv", scopus);
+		assertEquals(200, loaded.statusCode(), loaded.body());
+		assertTrue(loaded.body().contains("\"titles\":3") && loaded.body().contains("scopus-2026-12.csv"), loaded.body());
+		assertEquals(400, load.apply("/api/platform/journal-lists/scopus", "Title,Publisher\nA,B\n").statusCode());   // no ISSN column: nothing replaced
+		assertEquals(404, load.apply("/api/platform/journal-lists/ugc", scopus).statusCode());
+		assertEquals(401, TestApi.HTTP.send(java.net.http.HttpRequest.newBuilder(URI.create(api.url("/api/platform/journal-lists"))).build(), java.net.http.HttpResponse.BodyHandlers.ofString()).statusCode());
+
+		String cr = "{\"message\":{\"type\":\"journal-article\",\"title\":[\"Soil moisture sensing with low-cost probes\"],\"container-title\":[\"Journal of Field Sensing\"],"
+			+ "\"ISSN\":[\"ISSN\"],\"published-print\":{\"date-parts\":[[2025,3]]},\"author\":[{\"given\":\"F.\",\"family\":\"A\"}]}}";
+		String oa = "{\"id\":\"https://openalex.org/W1\",\"title\":\"Soil moisture sensing with low-cost probes\",\"publication_year\":2025,"
+			+ "\"authorships\":[{\"author\":{\"display_name\":\"Faculty A\",\"orcid\":\"https://orcid.org/0000-0003-4975-2709\"},\"institutions\":[{\"display_name\":\"ABC Institute of Technology\",\"country_code\":\"IN\"}],\"raw_affiliation_strings\":[]}]}";
+		String counts = "{\"results\":[{\"doi\":\"https://doi.org/10.5555/unirise-idx-on\",\"cited_by_count\":12},{\"doi\":\"https://doi.org/10.5555/unirise-idx-off\",\"cited_by_count\":3}]}";
+		lookup.useFetcher(url -> url.contains("works?filter=doi:") ? counts
+			: url.contains("unirise-idx-on") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "1234-5679\"]") : oa)
+			: url.contains("unirise-idx-off") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "0378-5955\"]") : oa)
+			: url.contains("unirise-idx-disc") ? (url.contains("crossref") ? cr.replace("ISSN\"]", "2049-3630\"]") : oa) : null);
+		Caller fac = faculty("a"), office = office();
+		String pub = "{\"record\":{\"entryType\":\"Journal Article\",\"title\":\"Soil moisture sensing with low-cost probes\",\"venue\":\"Journal of Field Sensing\",\"year\":2025,\"doi\":\"DOI\","
+			+ "\"indexing\":\"INDEX\",\"pdfName\":\"p.pdf\",\"authors\":[{\"kind\":\"Faculty\",\"code\":\"EMP1001\",\"name\":\"Faculty A\"}]},\"submit\":true}";
+		String on = field(api.call("POST", "/api/records/publications", fac, pub.replace("DOI", "10.5555/unirise-idx-on").replace("INDEX", "Scopus")).body(), "result");
+		String off = field(api.call("POST", "/api/records/publications", fac, pub.replace("DOI", "10.5555/unirise-idx-off").replace("INDEX", "Scopus")).body(), "result");
+		String disc = field(api.call("POST", "/api/records/publications", fac, pub.replace("DOI", "10.5555/unirise-idx-disc").replace("INDEX", "Scopus + WoS")).body(), "result");
+		Map<String, Object> checks = Map.of();
+		for (int i = 0; i < 50 && !(checks.containsKey(on) && checks.containsKey(off) && checks.containsKey(disc)); i++) {
+			Thread.sleep(200);
+			checks = JSON.readValue(api.call("GET", "/api/office/approvals/publications/checks", office, null).body(), Map.class);
+		}
+		String onC = String.valueOf(checks.get(on)), offC = String.valueOf(checks.get(off)), discC = String.valueOf(checks.get(disc));
+		assertTrue(onC.contains("status=Verified") && onC.contains("ok=true, name=Scopus indexing, detail=On the Scopus list as Journal of Field Sensing."), onC);
+		assertTrue(offC.contains("status=Review") && offC.contains("ok=false, name=Scopus indexing, detail=ISSN 0378-5955 is not on the Scopus journal list"), offC);   // not accepted automatically
+		assertTrue(discC.contains("status=Review") && discC.contains("Scopus discontinued Quick Results, International for quality reasons"), discC);
+		assertTrue(discC.contains("ok=null, name=Web of Science indexing, detail=The Web of Science journal list isn't loaded yet"), discC);
+		assertEquals("Approved", list(data(office), "publications").stream().filter(r -> on.equals(r.get("id"))).findFirst().orElseThrow().get("status"));
+		assertEquals("Submitted", list(data(office), "publications").stream().filter(r -> off.equals(r.get("id"))).findFirst().orElseThrow().get("status"));
+
+		// citations: counted from OpenAlex by DOI, carried on each publication for every role that sees it
+		assertEquals(403, api.call("POST", "/api/office/citations/refresh", fac, null).statusCode());
+		var refreshed = api.call("POST", "/api/office/citations/refresh", office, null);
+		assertEquals(200, refreshed.statusCode(), refreshed.body());
+		assertTrue(refreshed.body().contains("\"found\":2"), refreshed.body());
+		var onRec = list(data(director()), "publications").stream().filter(r -> on.equals(r.get("id"))).findFirst().orElseThrow();
+		assertEquals(12, ((Number) onRec.get("citedBy")).intValue());
+		assertTrue(list(data(fac), "publications").stream().anyMatch(r -> off.equals(r.get("id")) && ((Number) r.get("citedBy")).intValue() == 3));
+		assertFalse(list(data(fac), "publications").stream().anyMatch(r -> disc.equals(r.get("id")) && r.containsKey("citedBy")));   // OpenAlex has no count for it
+		lookup.useFetcher(url -> { throw new java.io.IOException("offline in tests"); });
+	}
+
 	@org.springframework.beans.factory.annotation.Autowired in.co.mentoredge.unirise.api.GrantReminders grantReminders;
 
 	@Test

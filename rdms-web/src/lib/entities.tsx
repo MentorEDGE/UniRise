@@ -45,12 +45,14 @@ export const ENTITIES: Record<EntityKind, EntityConfig> = {
       { key: 'venue', label: 'Journal / Venue', value: (r) => (r as Publication).venue },
       { key: 'quartile', label: 'Quartile', value: (r) => (r as Publication).quartile },
       { key: 'year', label: 'Year', value: (r) => (r as Publication).year, num: true },
+      { key: 'citedBy', label: 'Citations', value: (r) => (r as Publication).citedBy ?? '', render: (r) => (r as Publication).citedBy?.toLocaleString('en-IN') ?? <span className="muted">—</span>, num: true },
     ],
     details: (r) => {
       const p = r as Publication;
       return [
         ['Entry Type', p.entryType], ['Category', p.category], ['Title', p.title], ['DOI / Webpage', p.doi ? <a href={p.doi} target="_blank" rel="noreferrer">{p.doi}</a> : '—'],
         ['Journal / Venue', p.venue], ['ISSN / ISBN', p.issn || '—'], ['Published', `${p.month} ${p.year}`], ['Indexing', p.indexing],
+        ['Citations', typeof p.citedBy === 'number' ? `${p.citedBy} (OpenAlex, counted ${fmtDate(p.citedAt ?? '')})` : '—'],
         ['Quartile', p.quartile], ['Impact Factor', p.impactFactor || '—'], ['Open Access', yn(p.openAccess)], ['ERF Related', yn(p.erfRelated)],
         ['Project Reference', p.projectReference || 'No'], ['Authors', people(p.authors)], ['Full text', file(p, 'pdfName', p.pdfName)],
       ];

@@ -233,6 +233,31 @@ public class PublicationLookup {
 		return out;
 	}
 
+	/** DOIs per OpenAlex request for citation counts (OpenAlex allows up to 100 values in one filter). */
+	static final int CITATION_BATCH = 50;
+
+	/**
+	 * How often OpenAlex counts each paper as cited (2026-12-16), by DOI; a DOI OpenAlex doesn't know is left out. Only
+	 * the DOIs are sent, 50 to a request. Throws Unavailable when OpenAlex can't be reached.
+	 */
+	public Map<String, Integer> citationCounts(List<String> dois) {
+		Map<String, Integer> out = new LinkedHashMap<>();
+		List<String> clean = dois.stream().map(PublicationLookup::normalize).filter(d -> !d.isEmpty() && !d.contains(",") && !d.contains("|")).distinct().toList();
+		for (int i = 0; i < clean.size(); i += CITATION_BATCH) {
+			List<String> part = clean.subList(i, Math.min(clean.size(), i + CITATION_BATCH));
+			String url = "https://api.openalex.org/works?filter=doi:" + String.join("%7C", part.stream().map(d -> URLEncoder.encode(d, StandardCharsets.UTF_8)).toList())
+				+ "&select=doi,cited_by_count&per-page=" + CITATION_BATCH + (openAlexKey.isEmpty() ? "" : "&api_key=" + URLEncoder.encode(openAlexKey, StandardCharsets.UTF_8));
+			JsonNode res;
+			try { res = parse(fetcher.get(url)); } catch (IOException e) { throw new Unavailable("OpenAlex could not be reached. Try again later."); }
+			if (res == null) continue;
+			for (JsonNode w : res.path("results")) {
+				String doi = normalize(w.path("doi").asString(""));
+				if (!doi.isEmpty() && w.path("cited_by_count").isInt()) out.merge(doi, w.path("cited_by_count").asInt(), Math::max);
+			}
+		}
+		return out;
+	}
+
 	private static JsonNode byName(List<JsonNode> oa, String family) {
 		String f = Checks.norm(family);
 		return oa.stream().filter(o -> Checks.norm(o.path("author").path("display_name").asString("")).contains(f)).findFirst().orElse(null);

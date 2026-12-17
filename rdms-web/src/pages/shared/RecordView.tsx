@@ -1,12 +1,12 @@
 import { Suspense, useEffect, useMemo, useState } from 'react';
 import { lazyPart } from '../../lib/lazyPart';
 import { Link, useSearchParams } from 'react-router-dom';
-import { DataTable, Field, Input, PageTitle, Panel, Select, Tabs } from '../../components/ui';
+import { DataTable, Field, Input, PageTitle, Panel, Select, Tabs, useToast } from '../../components/ui';
 import type { Column } from '../../components/ui';
 import { CHECK_BADGE, CHECK_LABEL } from '../../lib/doi';
 import type { PublicationCheck } from '../../lib/doi';
 import { ENTITIES, listColumns } from '../../lib/entities';
-import { adminApi, creditedFaculty, useStore, visible } from '../../lib/store';
+import { adminApi, creditedFaculty, reloadData, useStore, visible } from '../../lib/store';
 import { dateOf, forAnalysis } from '../../lib/analytics';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { STATUS_LABEL, STATUSES } from '../../lib/types';
@@ -132,9 +132,29 @@ export function RecordView({ kind }: { kind: EntityKind }) {
       <Panel size="wide">
         <DataTable rows={tableRows} columns={[...listColumns(db, kind, { showOwner: !isFaculty || scope === 'all' }), ...checkColumn]} rowKey={(r) => r.id}
           onRowClick={(r) => setOpenId(r.id)} exportName={cfg.plural} empty={`No ${cfg.plural.toLowerCase()} match the search.`} />
+        {kind === 'publications' && user?.role === 'office' && <CitationsNote />}
         {user?.role !== 'office' && <p className="note">{isFaculty ? 'Click a row to see the full details and the Office of Research’s comments, edit a draft or submit it for approval.' : kind === 'publications' ? 'Accepted entries only: Verified automatically against Crossref and OpenAlex, or Approved by the Office of Research. Click a row to see the full details.' : 'Approved entries only (verified by the Office of Research). Click a row to see the full details.'}</p>}
       </Panel>
       {openId && <RecordDetail kind={kind} id={openId} onClose={() => setOpenId(null)} />}
     </>
+  );
+}
+
+/** Where the Citations column comes from, and a way for the Office to count again now (2026-12-16). */
+function CitationsNote() {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const refresh = async () => {
+    setBusy(true);
+    try {
+      const r = await adminApi<{ papers: number; found: number }>('POST', '/office/citations/refresh');
+      await reloadData();
+      toast(`Citations counted for ${r.found} of ${r.papers} publications with a DOI.`);
+    } catch (e) { toast(e instanceof Error ? e.message : 'Citations could not be counted. Try again later.'); }
+    finally { setBusy(false); }
+  };
+  return (
+    <p className="note">Citations are counted automatically from OpenAlex by each paper’s DOI, once a day. Faculty citation totals, h-index and i10-index on profiles are worked out from them.{' '}
+      <button type="button" className="link-btn" disabled={busy} onClick={refresh}>{busy ? 'Counting…' : 'Count again now'}</button></p>
   );
 }

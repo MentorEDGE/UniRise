@@ -46,7 +46,11 @@ public class PublicationChecks {
 	/** One check at a time: polite to the free sources, and a check takes about a second. */
 	private final ExecutorService worker = Executors.newSingleThreadExecutor(Thread.ofVirtual().name("publication-check").factory());
 
-	public PublicationChecks(@Qualifier("tenantJdbc") JdbcClient db, PublicationLookup lookup, InstitutionSettings settings) {
+	/** The Scopus and Web of Science lists for the indexing lines; null only in unit tests. */
+	private final JournalLists journalLists;
+
+	public PublicationChecks(@Qualifier("tenantJdbc") JdbcClient db, PublicationLookup lookup, InstitutionSettings settings, JournalLists journalLists) {
+		this.journalLists = journalLists;
 		this.db = db;
 		this.lookup = lookup;
 		this.settings = settings;
@@ -145,9 +149,49 @@ public class PublicationChecks {
 		String type = Json.str(r.get("entryType"));
 		if (f.entryType() != null && !type.isEmpty() && !f.entryType().equals(type)) checks.add(check("Type", false, "Registered as a " + f.entryType().toLowerCase() + "."));
 
+		// The indexing the faculty member reported, against the indexes' own journal lists (2026-12-16).
+		String claim = Json.str(r.get("indexing")).trim();
+		if (!Boolean.TRUE.equals(r.get("venueLoose")) && !claim.isEmpty() && journalLists != null) {
+			List<String> ids = new ArrayList<>(f.issns());
+			if (!issn.isEmpty() && !ids.contains(issn)) ids.add(issn);
+			boolean journal = "Journal Article".equals(type.isEmpty() ? f.entryType() : type);
+			Map<String, String> loaded = journalLists.loadedAt();
+			for (String src : indexesClaimed(claim)) checks.add(indexCheck(src, ids, loaded, journal));
+			if (claim.toUpperCase().contains("UGC")) checks.add(check("UGC-CARE", null, "Can't be checked automatically: UGC-CARE publishes no list to compare with."));
+		}
+
 		boolean anyFalse = checks.stream().anyMatch(c -> Boolean.FALSE.equals(c.get("ok")));
 		boolean core = titleOk && Boolean.TRUE.equals(yearOk) && at >= 0 && Boolean.TRUE.equals(affOk);
 		return result(anyFalse || !core ? REVIEW : VERIFIED, checks, f, doi);
+	}
+
+	/** The indexes a reported indexing names: "Scopus", "Web of Science", "Scopus + WoS". */
+	static List<String> indexesClaimed(String claim) {
+		String c = claim.toLowerCase();
+		List<String> out = new ArrayList<>();
+		if (c.contains("scopus")) out.add("scopus");
+		if (c.contains("web of science") || c.matches(".*\\bwos\\b.*")) out.add("wos");
+		return out;
+	}
+
+	private static final java.time.format.DateTimeFormatter SHOWN = java.time.format.DateTimeFormatter.ofPattern("d MMM yyyy", java.util.Locale.ENGLISH);
+
+	/** One index's line: on its list (true), not on it or discontinued (false), or couldn't be told (null). */
+	Map<String, Object> indexCheck(String src, List<String> issns, Map<String, String> loaded, boolean journal) {
+		String name = JournalLists.NAMES.get(src), label = name + " indexing";
+		if (!loaded.containsKey(src)) return check(label, null, "The " + name + " journal list isn't loaded yet, so this couldn't be confirmed.");
+		if (issns.isEmpty()) return check(label, null, "No ISSN is entered or registered for this paper, so the " + name + " list couldn't be searched.");
+		String asOf = java.time.Instant.parse(loaded.get(src)).atZone(java.time.ZoneId.of("Asia/Kolkata")).format(SHOWN);
+		JournalLists.Match m = journalLists.find(src, issns);
+		String ids = String.join(", ", issns.stream().map(i -> i.substring(0, 4) + "-" + i.substring(4)).toList());
+		if (m == null) return journal
+			? check(label, false, "ISSN " + ids + " is not on the " + name + " journal list (list of " + asOf + ").")
+			: check(label, null, "ISSN " + ids + " is not on the " + name + " journal list (list of " + asOf + "); books and proceedings may be covered separately.");
+		return switch (m.status()) {
+			case "active" -> check(label, true, "On the " + name + " list as " + m.title() + ".");
+			case "inactive" -> check(label, null, "On the " + name + " list as " + m.title() + ", marked inactive: " + name + " no longer adds new papers from it. It may have been covered when this paper appeared.");
+			default -> check(label, false, name + " discontinued " + m.title() + " for quality reasons. Check whether this paper appeared before its coverage ended.");
+		};
 	}
 
 	// ---------- storage ----------

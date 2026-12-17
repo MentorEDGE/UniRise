@@ -622,3 +622,13 @@ describe('automatic checks: conference papers and Verified publications (2026-12
     expect(rules.managementHistory(verified.history).map((h) => h.action)).toEqual(['Verified']);
   });
 });
+
+describe('citation metrics from the papers in UniRise (2026-12-16)', () => {
+  it('totals, h-index and i10-index over the counted papers', async () => {
+    const { citationMetrics } = await import('./citations');
+    const m = citationMetrics([{ citedBy: 25, citedAt: '2026-12-16T01:00:00Z' }, { citedBy: 10 }, { citedBy: 3 }, { citedBy: 2 }, { citedBy: 0 }, {}]);
+    expect(m).toMatchObject({ citations: 40, hIndex: 3, i10Index: 2, counted: 5, papers: 6, updatedAt: '2026-12-16T01:00:00Z' });
+    expect(citationMetrics([])).toMatchObject({ citations: 0, hIndex: 0, i10Index: 0, counted: 0 });
+    expect(citationMetrics([{ citedBy: 1 }, { citedBy: 1 }]).hIndex).toBe(1);
+  });
+});

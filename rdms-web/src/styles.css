@@ -549,6 +549,7 @@ nav.pager button:disabled { opacity: .45; cursor: default; }
 .rp-metrics thead th { font-size: 13px; color: var(--muted-fg); padding-top: 0; }
 .rp-metrics tbody th { color: var(--ink-2); }
 .rp-metrics td.num, .rp-metrics th.num { text-align: right; }
+.rp-metrics .num + .num { padding-left: 14px; }
 .rp-metrics tbody td { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .rp-metrics tbody td .muted { font-size: 14px; font-weight: 400; }
 .rp-metrics-note { display: block; font-size: 13px; color: var(--muted-fg); margin: 10px 0 6px; }

@@ -31,6 +31,7 @@ public class PublicationCheckController {
 	private final AdminLog log;
 	private final Map<String, Deque<Long>> recent = new ConcurrentHashMap<>();
 	private final Researchers researchers;
+	@org.springframework.beans.factory.annotation.Autowired private Citations citations;
 
 	/** A faculty member's ORCID, by employee code. */
 	@org.springframework.stereotype.Component
@@ -99,6 +100,15 @@ public class PublicationCheckController {
 	Map<String, Object> checkPending(@PathVariable String kind, HttpServletRequest req) {
 		office(req, kind);
 		return Json.of("queued", checks.checkPending(kind));
+	}
+
+	/** Counts every publication's citations again now (they are refreshed daily anyway). */
+	@PostMapping("/api/office/citations/refresh")
+	Map<String, Object> refreshCitations(HttpServletRequest req) {
+		Records.requireOffice(access.actor(req));
+		throttle("citations");
+		try { return citations.refresh(); }
+		catch (PublicationLookup.Unavailable e) { throw new RuleException(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage()); }
 	}
 
 	// ---------- faculty ----------

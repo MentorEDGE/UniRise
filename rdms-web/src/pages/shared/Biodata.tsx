@@ -8,6 +8,7 @@ import { StatusBadge } from '../../components/ui';
 import { DOB_MAX_AGE, DOB_MIN_AGE, PROFILE_LINKS, STATUS_LABEL, dobProblem, idProblem, isRealDate, latestFirst, linkAllowed, yearsProblem } from '../../lib/types';
 import { ProgressTracker } from '../../components/workflow';
 import { blankBiodata, normalizeBiodata, phdCounts } from '../../lib/domain';
+import { citationMetrics } from '../../lib/citations';
 import type { Biodata, Course, Engagement, Experience, Faculty, MediaItem, Membership, Qualification, Supervisee } from '../../lib/types';
 import { COURSE_LEVELS, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SDGS, SUPERVISION_DEGREES, SUPERVISION_STATUS, ipTypeLabel } from '../../lib/types';
 import { highlightOptions } from '../../components/research';
@@ -135,6 +136,7 @@ export function BiodataEdit() {
   // Continue an open proposal if there is one; otherwise start from the approved profile.
   const open = db.profileChanges.find((c) => c.facultyId === facultyId && ['Draft', 'Submitted', 'UnderReview', 'Rework'].includes(c.status));
   const last = [...db.profileChanges].filter((c) => c.facultyId === facultyId).sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))[0];
+  const auto = citationMetrics(db.publications.filter((p) => p.status === 'Approved' && creditedFaculty('publications', p).includes(facultyId)));
   const [bio, setBio] = useState<Biodata>(() => structuredClone(open ? normalizeBiodata(open.biodata) : b ? normalizeBiodata(b) : blankBiodata(facultyId, '')));
   const [photoError, setPhotoError] = useState('');
   const [fac, setFac] = useState<Faculty | undefined>(() => (f ? { ...f, ...(open?.contact ?? {}) } : undefined));
@@ -267,6 +269,10 @@ export function BiodataEdit() {
         </div>
         <p className="note">Enter the three numbers exactly as shown in the “Cited by” box of your Google Scholar profile, or leave a box blank. They appear on your profile after the Office of Research approves the update.
           {bio.scholar.updatedAt ? ` Last updated ${fmtDate(bio.scholar.updatedAt)}.` : ''}</p>
+        <p className="note">
+          <b>Counted automatically:</b> {auto.counted ? <>{auto.citations.toLocaleString('en-IN')} citations · h-index {auto.hIndex} · i10-index {auto.i10Index}</> : 'no citation counts yet'}, from OpenAlex over {auto.counted} of your {auto.papers} accepted paper{auto.papers === 1 ? '' : 's'}
+          {auto.updatedAt ? ` (${fmtDate(auto.updatedAt)})` : ''}. These need no typing: they are refreshed daily from each paper’s DOI.
+        </p>
       </Panel>
       <Repeat<Qualification> title="Educational Qualifications" rows={bio.qualifications} onChange={(r) => u({ qualifications: r })} blank={{ degree: '', specialization: '', institution: '', year: '' }}
         cols={[{ key: 'degree', label: 'Degree', placeholder: 'Ph.D.' }, { key: 'specialization', label: 'Specialisation' }, { key: 'institution', label: 'Institution / University' }, { key: 'year', label: 'Year' }]} />

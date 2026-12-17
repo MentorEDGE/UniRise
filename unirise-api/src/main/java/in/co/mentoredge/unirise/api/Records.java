@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -185,6 +186,18 @@ public class Records {
 		if (rows.isEmpty()) return rows;
 		Map<String, List<Object>> history = history(rows.stream().map(m -> (String) m.get("id")).toList());
 		for (var m : rows) m.put("history", history.getOrDefault((String) m.get("id"), new ArrayList<>()));
+		// Publications carry their OpenAlex citation count (Citations, 2026-12-16); not saved back, as unknown fields are dropped.
+		List<String> pubs = rows.stream().map(m -> (String) m.get("id")).filter(id -> id.startsWith(PREFIX.get("publications"))).toList();
+		if (!pubs.isEmpty()) {
+			Map<String, Map<String, Object>> byId = new HashMap<>();
+			for (var m : rows) byId.put((String) m.get("id"), m);
+			db.sql("SELECT record_id, cited_by, fetched_at FROM publication_citation WHERE record_id IN (:ids)").param("ids", pubs).query((r, n) -> {
+				Map<String, Object> m = byId.get(r.getString("record_id"));
+				m.put("citedBy", (long) r.getInt("cited_by"));
+				m.put("citedAt", r.getTimestamp("fetched_at").toInstant().toString());
+				return null;
+			}).list();
+		}
 		return rows;
 	}
 

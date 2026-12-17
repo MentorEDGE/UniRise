@@ -20,6 +20,7 @@ public class PlatformController {
 	@org.springframework.beans.factory.annotation.Autowired private TwoStep twoStep;
 	@org.springframework.beans.factory.annotation.Autowired private Sessions sessions;
 	@org.springframework.beans.factory.annotation.Autowired private SecurityMail securityMail;
+	@org.springframework.beans.factory.annotation.Autowired private JournalLists journalLists;
 	@org.springframework.beans.factory.annotation.Autowired @org.springframework.beans.factory.annotation.Qualifier("controlJdbc") private org.springframework.jdbc.core.simple.JdbcClient control;
 
 	public PlatformController(Provisioner provisioner, Migrator migrator, TenantLifecycle lifecycle, DemoData demo) {
@@ -114,6 +115,24 @@ public class PlatformController {
 	List<TenantLifecycle.Usage> refresh(jakarta.servlet.http.HttpServletRequest req) {
 		operatorOnly(req);
 		return lifecycle.refreshUsage();
+	}
+
+	/** The journal lists loaded for confirming indexing (2026-12-16). */
+	@GetMapping("/journal-lists")
+	List<JournalLists.Loaded> journalLists(jakarta.servlet.http.HttpServletRequest req) {
+		operatorOnly(req);
+		return journalLists.loaded();
+	}
+
+	/**
+	 * Replaces a journal list (scopus or wos) with a CSV saved from the index's free download; the body is the file, `name`
+	 * its file name. Every institution's check uses it from then on.
+	 */
+	@PostMapping(path = "/journal-lists/{source}", consumes = { "text/csv", "text/plain", "application/octet-stream" })
+	JournalLists.Loaded loadJournalList(@PathVariable String source, @RequestParam(defaultValue = "") String name, @RequestBody byte[] body,
+		jakarta.servlet.http.HttpServletRequest req) {
+		operatorOnly(req);
+		return journalLists.load(source, new String(body, java.nio.charset.StandardCharsets.UTF_8), name);
 	}
 
 	/** Second guard behind the filter: the handler itself refuses a request the filter did not mark as the operator's. */

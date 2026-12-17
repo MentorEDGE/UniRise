@@ -338,6 +338,9 @@ export interface Publication extends Base {
   openAccess: boolean;
   authors: Author[];
   pdfName: string;
+  /** How often OpenAlex counts the paper as cited, by its DOI (set by the API daily; never saved from a form). */
+  citedBy?: number;
+  citedAt?: string;
 }
 
 export const GRANT_UNITS = ['Indian Grant', 'International Grant', 'Consultancy'];

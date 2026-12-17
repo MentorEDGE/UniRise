@@ -1,0 +1,72 @@
+package in.co.mentoredge.unirise.api;
+
+import in.co.mentoredge.unirise.tenancy.TenantContext;
+import in.co.mentoredge.unirise.tenancy.TenantDirectory;
+import in.co.mentoredge.unirise.tenancy.TenantInfo;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.scheduling.annotation.Scheduled;
+import org.springframework.stereotype.Service;
+
+/**
+ * Citation counts of publications (2026-12-16), from OpenAlex by each paper's DOI, refreshed once a day, so faculty no
+ * longer copy citation numbers by hand. Counted per paper recorded in UniRise (not from an author profile, which the
+ * sources sometimes merge with someone else's); the website works out each faculty member's citations, h-index and
+ * i10-index from these. Only DOIs are sent.
+ */
+@Service
+public class Citations {
+	private static final Logger LOG = LoggerFactory.getLogger(Citations.class);
+	private final JdbcClient db;
+	private final TenantDirectory directory;
+	private final PublicationLookup lookup;
+
+	/** Off in tests, which call refresh() themselves. */
+	@org.springframework.beans.factory.annotation.Value("${app.citations.enabled:true}") private boolean enabled;
+
+	public Citations(@Qualifier("tenantJdbc") JdbcClient db, TenantDirectory directory, PublicationLookup lookup) {
+		this.db = db;
+		this.directory = directory;
+		this.lookup = lookup;
+	}
+
+	/** Once a day, for every open institution. */
+	@Scheduled(initialDelay = 20 * 60_000, fixedDelay = 24 * 60 * 60_000)
+	public void everyInstitution() {
+		if (!enabled || !lookup.enabled()) return;
+		for (TenantInfo t : directory.all()) {
+			if (!t.status().matches("sandbox|pilot|active")) continue;
+			try { TenantContext.run(t.slug(), () -> refresh()); }
+			catch (RuntimeException e) { LOG.warn("Citation counts for {} skipped: {}", t.slug(), e.getMessage()); }
+		}
+	}
+
+	/** Asks OpenAlex for the citations of every submitted publication with a DOI, for the current institution. */
+	public Map<String, Object> refresh() {
+		Map<String, String> doiOf = new LinkedHashMap<>();
+		db.sql("SELECT id, data->>'doi' AS doi FROM record WHERE kind = 'publications' AND status <> 'Draft' AND coalesce(data->>'doi', '') <> ''")
+			.query((r, n) -> { String d = PublicationLookup.normalize(r.getString("doi")); if (!d.isEmpty()) doiOf.put(r.getString("id"), d); return null; }).list();
+		Map<String, Integer> counts = lookup.citationCounts(new ArrayList<>(doiOf.values()));
+		int found = 0;
+		List<String> gone = new ArrayList<>();
+		for (var e : doiOf.entrySet()) {
+			Integer n = counts.get(e.getValue());
+			if (n == null) { gone.add(e.getKey()); continue; }
+			found++;
+			db.sql("""
+				INSERT INTO publication_citation(record_id, doi, cited_by, fetched_at) VALUES (:id, :doi, :n, now())
+				ON CONFLICT (record_id) DO UPDATE SET doi = EXCLUDED.doi, cited_by = EXCLUDED.cited_by, fetched_at = EXCLUDED.fetched_at""")
+				.param("id", e.getKey()).param("doi", e.getValue()).param("n", n).update();
+		}
+		// A count kept for a DOI that changed or that OpenAlex no longer knows would be someone else's.
+		if (!gone.isEmpty()) db.sql("DELETE FROM publication_citation WHERE record_id IN (:ids)").param("ids", gone).update();
+		db.sql("DELETE FROM publication_citation c USING record r WHERE r.id = c.record_id AND (r.status = 'Draft' OR coalesce(r.data->>'doi', '') = '')").update();
+		return Json.of("papers", (long) doiOf.size(), "found", (long) found);
+	}
+}

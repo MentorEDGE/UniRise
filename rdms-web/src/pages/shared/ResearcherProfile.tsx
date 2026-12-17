@@ -9,6 +9,7 @@ import { Alert, Field, Input, Modal, Panel, Select, useToast } from '../../compo
 import { activityByYear, ActivitySpark, Avatar, SdgIcon, resolveHighlights, splitList } from '../../components/research';
 import { SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
 import { creditedFaculty } from '../../lib/domain';
+import { citationMetrics } from '../../lib/citations';
 import { saveFaculty, useStore } from '../../lib/store';
 import type { EntityKind, Faculty, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../../lib/types';
 import { EARLIEST_DATE, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, FIELD_LIMITS, SDGS, idProblem, ipTypeLabel, isRealDate, kindOn, latestFirst, listOf, withCurrent } from '../../lib/types';
@@ -81,6 +82,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
   const tags = [...new Set([...splitList(b?.expertise), ...splitList(b?.keywords)])];
   const tagLink = (t: string) => (isMgmt ? <Link to={`/faculty?q=${encodeURIComponent(t)}`}>{t}</Link> : <span>{t}</span>);
   const highlights = resolveHighlights(db, facultyId, b?.highlights ?? []);
+  const auto = citationMetrics(data.pubs);
   const hasMetrics = scholar.citations != null || scholar.hIndex != null || scholar.i10Index != null;
   const tabs: { id: Tab; label: string; n?: number; icon: ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: I.person },
@@ -146,14 +148,17 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
           <aside className="rp-side">
             <section className="rp-metrics" aria-label="Citation metrics">
               <table>
-                <thead><tr><th scope="col">Metric</th><th scope="col" className="num">All</th></tr></thead>
+                <thead><tr><th scope="col">Metric</th><th scope="col" className="num" title="Counted automatically from OpenAlex, over the accepted papers in UniRise that have a DOI">UniRise</th><th scope="col" className="num" title="As copied from the Google Scholar profile">Scholar</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row">Citations</th><td className="num">{metric(scholar.citations)}</td></tr>
-                  <tr><th scope="row">h-index</th><td className="num">{metric(scholar.hIndex)}</td></tr>
-                  <tr><th scope="row">i10-index</th><td className="num">{metric(scholar.i10Index)}</td></tr>
+                  <tr><th scope="row">Citations</th><td className="num">{auto.counted ? auto.citations.toLocaleString('en-IN') : '—'}</td><td className="num">{metric(scholar.citations)}</td></tr>
+                  <tr><th scope="row">h-index</th><td className="num">{auto.counted ? auto.hIndex : '—'}</td><td className="num">{metric(scholar.hIndex)}</td></tr>
+                  <tr><th scope="row">i10-index</th><td className="num">{auto.counted ? auto.i10Index : '—'}</td><td className="num">{metric(scholar.i10Index)}</td></tr>
                 </tbody>
               </table>
-              {hasMetrics && <p className="rp-metrics-note">Updated {fmtDate(scholar.updatedAt)}</p>}
+              <p className="rp-metrics-note">
+                UniRise: counted automatically from OpenAlex over {auto.counted} of {auto.papers} accepted paper{auto.papers === 1 ? '' : 's'}{auto.updatedAt ? `, ${fmtDate(auto.updatedAt)}` : ''}.
+                {hasMetrics && <> Scholar: entered {fmtDate(scholar.updatedAt)}.</>}
+              </p>
             </section>
             <section className="rp-activity">
               <ActivitySpark data={data.activity} height={64} />
