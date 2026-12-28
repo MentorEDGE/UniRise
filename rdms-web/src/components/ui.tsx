@@ -22,9 +22,9 @@ export function Panel({ title, children, size, boxed, actions }: { title?: React
   return (
     <section className={`panel ${size ?? ''}`}>
       {(title || actions) && (
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           {title ? <h2 className={`panel-title ${boxed ? 'boxed' : ''}`}>{title}</h2> : <span />}
-          {actions}
+          {actions && <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>{actions}</div>}
         </div>
       )}
       {children}
