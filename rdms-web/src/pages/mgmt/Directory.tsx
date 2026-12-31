@@ -2,13 +2,12 @@ import { useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { activityByYear, ActivitySpark, Avatar, nameParts, SdgIcon, splitList } from '../../components/research';
-import { creditedFaculty } from '../../lib/domain';
 import { downloadCsv } from '../../lib/csv';
 import { useStore } from '../../lib/store';
 import type { AnyRecord, Biodata, EntityKind, Faculty } from '../../lib/types';
 import { SDGS } from '../../lib/types';
 import { hasSchools, schoolOf } from '../../lib/org';
-import { NO_DESIGNATION, forAnalysis } from '../../lib/analytics';
+import { creditedServing, NO_DESIGNATION, forAnalysis } from '../../lib/analytics';
 
 const PAGE = 24;
 const SORTS = [
@@ -79,7 +78,7 @@ export function FacultySearch() {
     const goals = new Map<string, Set<number>>();
     for (const p of db.publications) {
       if (p.status !== 'Approved') continue;
-      for (const id of creditedFaculty('publications', p)) {
+      for (const id of creditedServing(db, 'publications', p)) {
         pubs.set(id, [...(pubs.get(id) ?? []), `${p.title} ${p.venue} ${p.topic ? `${p.topic.name} ${p.topic.subfield ?? ''} ${p.topic.field ?? ''}` : ''}`]);
         if (p.topic?.name) topics.set(id, (topics.get(id) ?? new Set()).add(p.topic.name));
         for (const n of p.paperSdgs ?? []) if (n >= 1 && n <= 17) goals.set(id, (goals.get(id) ?? new Set()).add(n));

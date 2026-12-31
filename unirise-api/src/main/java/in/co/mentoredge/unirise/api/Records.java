@@ -267,6 +267,42 @@ public class Records {
 	}
 
 	/** Creates or edits the caller's entry; submit sends it for approval. Returns the id. */
+	/** The date each kind is counted on (dateOf in the website's analytics.ts), with the label used in messages. */
+	static final Map<String, String[]> COUNTED_ON = Map.of(
+		"grants", new String[] {"appliedDate", "applied date"}, "seedMoney", new String[] {"appliedDate", "applied date"},
+		"fdps", new String[] {"fromDate", "start date"}, "conferences", new String[] {"fromDate", "start date"},
+		"awards", new String[] {"awardDate", "date received"}, "ipr", new String[] {"filingDate", "filing date"},
+		"students", new String[] {"fromDate", "start date"}, "industry", new String[] {"fromDate", "start date"});
+	static final List<String> MONTHS = List.of("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec");
+
+	/**
+	 * Tenure (2026-12-31): UniRise records only work done while the faculty member is at this institution. An entry
+	 * dated before their joining date (set by the Office of Research) is refused. Publications carry only a month, so
+	 * a paper from the joining month is accepted. No joining date on file: nothing is refused.
+	 */
+	void tenure(String kind, String me, Map<String, Object> data) {
+		String joined = db.sql("SELECT COALESCE(CAST(joining_date AS text), '') FROM researcher WHERE employee_id = :c").param("c", me).query(String.class).optional().orElse("");
+		if (joined.length() < 10) return;
+		String date, label;
+		if (kind.equals("publications")) {
+			long year = Json.num(data.get("year")).longValue();
+			if (year <= 0) return;
+			int m = MONTHS.indexOf(Json.str(data.get("month")));
+			date = String.format("%04d-%02d", year, m < 0 ? 1 : m + 1);
+			label = "publication date";
+			if (date.compareTo(joined.substring(0, 7)) >= 0) return;
+		} else {
+			String[] f = COUNTED_ON.get(kind);
+			if (f == null) return;
+			date = Json.str(data.get(f[0]));
+			label = f[1];
+			if (date.isEmpty() || date.compareTo(joined) >= 0) return;
+		}
+		throw invalid("The " + label + " is before you joined this institution on " + dmy(joined) + ". UniRise records only work done while you are here.");
+	}
+
+	static String dmy(String iso) { return iso.substring(8, 10) + "/" + iso.substring(5, 7) + "/" + iso.substring(0, 4); }
+
 	public String save(Actor a, String kind, Map<String, Object> input, boolean submit) {
 		requireKind(kind);
 		String me = facultyCode(a);
@@ -282,6 +318,7 @@ public class Records {
 		if (kind.equals("seedMoney") && existing == null && !Json.bool(settings.get().get("seedMoneyWindowOpen"))) throw forbid("The seed money window is closed for this quarter.");
 
 		Map<String, Object> data = sanitize(kind, input);
+		tenure(kind, me, data);
 		// A file belongs to this institution's uploads only (its key starts with the institution).
 		String tenant = in.co.mentoredge.unirise.tenancy.TenantContext.require();
 		// A key holds the uploader's user id (tenant/userId/…): attach only your own uploads, or files already on this entry.

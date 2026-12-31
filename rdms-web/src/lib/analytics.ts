@@ -26,6 +26,35 @@ export function dateOf(kind: EntityKind, r: AnyRecord): string {
   }
 }
 
+// ---------- tenure: work counts only while the faculty member is at this institution (2026-12-31) ----------
+
+/**
+ * True when a date falls within a faculty member's time at this institution: from the joining date to the last
+ * working day. Publications carry only a month, so they are compared by month. An unknown joining date (blank, as
+ * colleagues' dates are for a faculty user) does not exclude anything.
+ */
+export function servedOn(f: Pick<Faculty, 'joiningDate' | 'exitDate'> | undefined, iso: string, byMonth = false): boolean {
+  if (!f || !iso) return true;
+  const cut = (x: string) => (byMonth ? x.slice(0, 7) : x);
+  if (f.joiningDate && cut(iso) < cut(f.joiningDate)) return false;
+  if (f.exitDate && cut(iso) > cut(f.exitDate)) return false;
+  return true;
+}
+
+const facultyIndex = new WeakMap<Faculty[], Map<string, Faculty>>();
+const byIdOf = (db: DB) => {
+  let m = facultyIndex.get(db.faculty);
+  if (!m) { m = new Map(db.faculty.map((f) => [f.id, f])); facultyIndex.set(db.faculty, m); }
+  return m;
+};
+
+/** The faculty credited on a record who were at this institution on its date: the only ones it counts for. */
+export function creditedServing(db: DB, kind: EntityKind, r: AnyRecord): string[] {
+  const by = byIdOf(db);
+  const d = dateOf(kind, r);
+  return creditedFaculty(kind, r).filter((id) => servedOn(by.get(id), d, kind === 'publications'));
+}
+
 // ---------- academic years ----------
 
 export function academicYearOf(iso: string, startMonth: number): string {
@@ -160,7 +189,7 @@ export function facultyStats(db: DB, f: Filter): FacultyStats[] {
 
   for (const kind of KINDS) {
     for (const r of db[kind] as AnyRecord[]) {
-      const ids = creditedFaculty(kind, r);
+      const ids = creditedServing(db, kind, r);
       const d = dateOf(kind, r);
       for (const id of ids) {
         const s = map.get(id);
@@ -211,7 +240,7 @@ export function biodataCompleteness(b: Biodata | undefined, f: Faculty): number 
  */
 export function uniqueCounts(db: DB, f: Filter) {
   const deptOf = new Map(db.faculty.filter((x) => x.active).map((x) => [x.id, x.department]));
-  const inDept = (kind: EntityKind, r: AnyRecord) => creditedFaculty(kind, r).some((id) => deptOf.has(id) && inUnit(db.settings, f.department, deptOf.get(id)!));
+  const inDept = (kind: EntityKind, r: AnyRecord) => creditedServing(db, kind, r).some((id) => deptOf.has(id) && inUnit(db.settings, f.department, deptOf.get(id)!));
   const pubs = approvedIn(db, 'publications', f).filter((r) => inDept('publications', r));
   const grants = approvedIn(db, 'grants', f).filter((r) => inDept('grants', r));
   const seed = approvedIn(db, 'seedMoney', f).filter((r) => inDept('seedMoney', r));
@@ -265,7 +294,7 @@ export function trend(db: DB, department: string, ays: string[], facultyId?: str
   return [...ays].sort().map((ay) => {
     const f = { ...academicYearRange(ay, sm), department };
     const u = uniqueCounts(db, f);
-    const mine = <T extends AnyRecord>(kind: EntityKind, xs: T[]) => (facultyId ? xs.filter((r) => creditedFaculty(kind, r).includes(facultyId)) : xs);
+    const mine = <T extends AnyRecord>(kind: EntityKind, xs: T[]) => (facultyId ? xs.filter((r) => creditedServing(db, kind, r).includes(facultyId)) : xs);
     const pubs = mine('publications', u.pubs);
     const grants = mine('grants', u.grants);
     const fdps = mine('fdps', u.fdps);
@@ -306,5 +335,28 @@ export const displayPhone = (p: string) => {
  */
 export function forAnalysis<T extends AnyRecord>(db: DB, kind: EntityKind, rows: T[]): T[] {
   const current = new Set(db.faculty.filter((f) => f.active).map((f) => f.id));
-  return rows.filter((r) => creditedFaculty(kind, r).some((id) => current.has(id)));
+  return rows.filter((r) => creditedServing(db, kind, r).some((id) => current.has(id)));
+}
+
+// ---------- students guided ----------
+
+/** Roles in which a faculty member guides a student (a co-author, collaborator or mentor does not guide). */
+export const GUIDING_ROLES = ['Supervisor', 'Co-supervisor', 'Project Guide'];
+
+/**
+ * Students guided, counted from approved student collaborations (2026-12-31): each student once, and only for work
+ * started while the faculty member is at this institution (joining date to last working day). A student whose
+ * guided work is ongoing counts under "now"; one whose guided work is completed counts under "completed".
+ */
+export function studentsGuided(db: DB, rows: StudentCollaboration[], today = new Date().toISOString().slice(0, 10)) {
+  const now = new Set<string>();
+  const done = new Set<string>();
+  for (const r of rows) {
+    if (r.status !== 'Approved' || !GUIDING_ROLES.includes(r.role)) continue;
+    if (!creditedServing(db, 'students', r).length || (r.toDate || today) < r.fromDate) continue; // not while here
+    const key = (r.enrolmentNumber.trim() || r.studentName.trim()).toLowerCase();
+    if (!key) continue;
+    (r.workStatus === 'Completed' ? done : now).add(key);
+  }
+  return { now: now.size, done: done.size };
 }

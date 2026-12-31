@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Attainment, PageTitle, Panel, StatusBadge } from '../../components/ui';
-import { academicYearOf, academicYearRange, biodataCompleteness, facultyStats, fmtDate, joinPresent, plural } from '../../lib/analytics';
+import { creditedServing, academicYearOf, academicYearRange, biodataCompleteness, dateOf, facultyStats, fmtDate, inRange, joinPresent, plural } from '../../lib/analytics';
 import { ENTITIES } from '../../lib/entities';
-import { creditedFaculty, useStore } from '../../lib/store';
+import { useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { ENTITY_LABEL, kindOn } from '../../lib/types';
 import { RecordDetail } from '../shared/RecordDetail';
@@ -23,7 +23,8 @@ export function FacultyHome() {
   const mine = KINDS.flatMap((k) => (db[k] as AnyRecord[]).filter((r) => r.facultyId === me.id).map((r) => ({ k, r })));
   const action = mine.filter(({ r }) => r.status === 'Rework' || r.status === 'Draft').sort((a, b) => (a.r.status === 'Rework' ? -1 : 1) - (b.r.status === 'Rework' ? -1 : 1));
   const recent = [...mine].sort((a, b) => b.r.updatedAt.localeCompare(a.r.updatedAt)).slice(0, 8);
-  const coauthored = db.publications.filter((p) => p.facultyId !== me.id && creditedFaculty('publications', p).includes(me.id) && p.status === 'Approved').length;
+  // Co-authored papers in the same academic year as the tiles (they are already part of the Publications tile).
+  const coauthored = db.publications.filter((p) => p.facultyId !== me.id && creditedServing(db, 'publications', p).includes(me.id) && p.status === 'Approved' && inRange(dateOf('publications', p), range)).length;
   const bio = biodataCompleteness(db.biodata.find((b) => b.facultyId === me.id), me);
 
   return (
@@ -47,6 +48,7 @@ export function FacultyHome() {
       </Panel>
       {s && (
         <div style={{ maxWidth: 1180, margin: '0 auto 14px' }}>
+          <p className="note" style={{ textAlign: 'center', marginTop: 0 }}><b>This academic year: AY {ay}</b> ({fmtDate(range.from)} to {fmtDate(range.to)}). Each page below lists every year.</p>
           <div className="tiles">
             <Tile label="Publications" value={s.publications} sub={<Attainment value={s.publications} target={t.publicationsPerFaculty} />} to="/publications" />
             <Tile label="FDP hours" value={s.fdpHours} sub={<Attainment value={s.fdpHours} target={t.fdpHoursPerFaculty} />} to="/fdp" />
@@ -57,7 +59,7 @@ export function FacultyHome() {
             <Tile label="Score" value={s.score} sub="See My Performance" to="/performance" />
             <Tile label="Profile" value={`${bio}%`} sub={<Attainment value={bio} target={100} />} to="/biodata/edit" />
           </div>
-          <p className="note" style={{ textAlign: 'center' }}>Approved entries in AY {ay}. Targets are set by management. {coauthored > 0 && `${coauthored} approved publications credit you as a co-author.`}</p>
+          <p className="note" style={{ textAlign: 'center' }}>Approved entries in AY {ay} only. Targets are set by management.{coauthored > 0 && ` ${coauthored} of this year’s publications ${coauthored === 1 ? 'is' : 'are'} a colleague’s entry that credits you as a co-author.`}</p>
         </div>
       )}
       <div className="cards">

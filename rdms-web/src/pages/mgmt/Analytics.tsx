@@ -6,9 +6,8 @@ import type { Column } from '../../components/ui';
 import {
   dateOf, facultyStats, fmtDate, inRange, lakh, pct, plural, trend, uniqueCounts,
 } from '../../lib/analytics';
-import { creditedFaculty } from '../../lib/domain';
 import type { FacultyStats, TrendRow } from '../../lib/analytics';
-import { joinPresent } from '../../lib/analytics';
+import { creditedServing, joinPresent } from '../../lib/analytics';
 import { useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { ENTITY_LABEL, SDGS, listOf } from '../../lib/types';
@@ -212,7 +211,7 @@ export function FacultyPerformance() {
   const ids = new Set(stats.map((s) => s.faculty.id));
   const byYear = useMemo(() => trend(db, filter.department, [...years].sort().slice(-6)), [db, filter.department, years]);
   // Accepted papers of the faculty in the selection, in the period: for the OpenAlex SDG and field counts (2026-12-17).
-  const selPubs = db.publications.filter((p) => p.status === 'Approved' && inRange(dateOf('publications', p), filter) && creditedFaculty('publications', p).some((id) => ids.has(id)));
+  const selPubs = db.publications.filter((p) => p.status === 'Approved' && inRange(dateOf('publications', p), filter) && creditedServing(db, 'publications', p).some((id) => ids.has(id)));
   const sdg = SDGS.map((g) => {
     const fac = stats.filter((s) => db.biodata.find((b) => b.facultyId === s.faculty.id)?.sdgs?.includes(g.n));
     return { g: `SDG ${g.n}`, faculty: fac.length, pubs: fac.reduce((a, x) => a + x.publications, 0), mapped: selPubs.filter((p) => p.paperSdgs?.includes(g.n)).length };

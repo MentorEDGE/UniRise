@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { academicYearOf, academicYearRange, facultyStats, forAnalysis, grantProgress, joinPresent, scoreRecord, uniqueCounts } from './analytics';
+import { academicYearOf, academicYearRange, creditedServing, dateOf, facultyStats, servedOn, studentsGuided, forAnalysis, grantProgress, joinPresent, scoreRecord, uniqueCounts } from './analytics';
 import { toCsv } from './csv';
 import * as rules from './domain';
 import type { Actor } from './domain';
@@ -7,7 +7,7 @@ import { REPORTS, runReport } from './reports';
 import { naacTables, nirfTables } from './accreditation';
 import { createSeed, placeholderName } from './seed';
 import { conferenceFromDoi, normalizeDoi, publicationFromDoi, samePerson } from './doi';
-import { boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, isAutoVerified, statusLabel, yearsProblem } from './types';
+import { supervisionHere, supervisionProblem, tenureProblem, boundsErrors, boundsProblem, daysInclusive, dobProblem, idProblem, isAutoVerified, statusLabel, yearsProblem } from './types';
 import { inUnit, unitOptions } from './org';
 import { DEMO_INSTITUTIONS } from './demo';
 const createSeedXyz = () => DEMO_INSTITUTIONS.find((d) => d.inst.slug === 'xyz')!.seed;
@@ -659,5 +659,75 @@ describe('citation metrics from the papers in UniRise (2026-12-16)', () => {
     expect(paperSdgCounts([{ paperSdgs: [3, 3, 9] }, { paperSdgs: [3] }, { paperSdgs: [18, 0] }, {}])).toEqual([{ n: 3, papers: 2 }, { n: 9, papers: 1 }]);
     expect(topicText(ai)).toBe('Neural Networks (Artificial Intelligence, Computer Science)');
     expect(topicText({ name: 'X' })).toBe('X');
+  });
+});
+
+describe('students guided (student collaborations, 2026-12-31)', () => {
+  it('counts each student once, guiding roles only, approved only, and only while the faculty member is here', async () => {
+    const base = createSeed();
+    const me = { ...base.faculty[0], joiningDate: '2018-08-01', exitDate: undefined };
+    const d: DB = { ...base, faculty: [me] };
+    const s = (o: Record<string, unknown>) => ({
+      id: 'S', facultyId: me.id, status: 'Approved', studentName: 'A', enrolmentNumber: '', degree: 'PhD', programme: '', collaborationType: 'Thesis / Dissertation',
+      role: 'Supervisor', title: '', fromDate: '2020-01-01', toDate: '', workStatus: 'Ongoing', outcome: '', linkedRecords: '', documentName: '', createdAt: '', updatedAt: '', history: [], ...o,
+    }) as unknown as DB['students'][number];
+    const rows = [
+      s({ studentName: 'A' }),
+      s({ studentName: 'a ', collaborationType: 'Patent / IP' }), // same student, second piece of work: counted once
+      s({ studentName: 'B', workStatus: 'Completed', toDate: '2022-05-01' }),
+      s({ studentName: 'C', role: 'Co-author / Collaborator' }), // not guiding
+      s({ studentName: 'D', status: 'Submitted' }), // not approved yet
+      s({ studentName: 'E', workStatus: 'Completed', fromDate: '2014-01-01', toDate: '2017-06-30' }), // before joining
+      s({ studentName: 'F', role: 'Co-supervisor', workStatus: 'Completed', fromDate: '2016-01-01', toDate: '2019-03-01' }), // started before joining: not counted
+      s({ studentName: 'G', role: 'Co-supervisor', workStatus: 'Completed', fromDate: '2018-08-01', toDate: '2021-03-01' }), // started on the joining day
+    ];
+    expect(studentsGuided(d, rows, '2026-12-31')).toEqual({ now: 1, done: 2 });
+  });
+});
+
+describe('tenure: only work done while at this institution (2026-12-31)', () => {
+  it('refuses an entry dated before the joining date, and accepts one from the joining day (or month, for papers)', () => {
+    const me = db.faculty.find((f) => f.id === 'EMP1001')!;
+    me.joiningDate = '2018-08-01';
+    expect(() => rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), fromDate: '2018-07-31', toDate: '2018-08-02' }, false)).toThrow(/before you joined this institution on 01\/08\/2018/);
+    expect(rules.saveRecord(db, fac('EMP1001'), 'fdps', { ...fdp(), fromDate: '2018-08-01', toDate: '2018-08-05' }, false)).toMatch(/^FDP/);
+    expect(tenureProblem('publications', { year: 2018, month: 'Jul' }, me.joiningDate)).toMatch(/publication date/);
+    expect(tenureProblem('publications', { year: 2018, month: 'Aug' }, me.joiningDate)).toBe('');
+    expect(tenureProblem('fdps', { fromDate: '2010-01-01' }, '')).toBe(''); // no joining date on file
+  });
+
+  it('counts a record only for the credited faculty who were here on its date', () => {
+    expect(servedOn({ joiningDate: '2020-06-15' }, '2020-06-01', true)).toBe(true); // same month, for a paper
+    expect(servedOn({ joiningDate: '2020-06-15' }, '2020-06-01')).toBe(false);
+    expect(servedOn({ joiningDate: '2020-06-15', exitDate: '2024-03-31' }, '2024-04-01')).toBe(false);
+    const p = db.publications.find((x) => x.status === 'Approved' && x.authors.some((a) => a.kind === 'Faculty' && a.code && a.code !== x.facultyId))!;
+    const co = p.authors.find((a) => a.kind === 'Faculty' && a.code && a.code !== p.facultyId)!.code;
+    const later = { ...db, faculty: db.faculty.map((f) => (f.id === co ? { ...f, joiningDate: `${p.year + 1}-01-01` } : f)) };
+    expect(creditedServing(db, 'publications', p)).toContain(co);
+    expect(creditedServing(later, 'publications', p)).not.toContain(co);
+    expect(facultyStats(later, { from: '', to: '', department: '' }).find((x) => x.faculty.id === co)!.publications)
+      .toBe(facultyStats(db, { from: '', to: '', department: '' }).find((x) => x.faculty.id === co)!.publications - 1);
+  });
+
+  it('the sample data has nothing from before anyone joined', () => {
+    for (const d of [createSeed(), createSeed(createSeedXyz())]) {
+      const by = new Map(d.faculty.map((f) => [f.id, f]));
+      for (const k of ['publications', 'grants', 'seedMoney', 'fdps', 'conferences', 'awards', 'ipr', 'students', 'industry'] as const) {
+        for (const r of d[k]) expect(rules.creditedFaculty(k, r).every((id) => !by.get(id) || servedOn(by.get(id), dateOf(k, r), k === 'publications')), `${r.id}`).toBe(true);
+      }
+      for (const b of d.biodata) expect(supervisionProblem(b.supervision, by.get(b.facultyId)?.joiningDate ?? ''), b.facultyId).toBe('');
+    }
+  });
+
+  it('research supervision: scholars completed before the joining year are refused, and left out of the counts', () => {
+    const rows = [
+      { name: 'A', degree: 'PhD', status: 'Completed', year: '2016', topic: '' },
+      { name: 'B', degree: 'PhD', status: 'Completed', year: '2019', topic: '' },
+      { name: 'C', degree: 'PhD', status: 'Current', year: '2015', topic: '' },
+    ];
+    expect(supervisionProblem(rows, '2018-08-01')).toMatch(/A completed in 2016, before you joined this institution in 2018/);
+    expect(supervisionProblem(rows.slice(1), '2018-08-01')).toBe('');
+    const here = supervisionHere({ supervision: rows, phdGuided: 9, phdOngoing: 9 }, '2018-08-01');
+    expect([here.list.map((x) => x.name), here.guided, here.ongoing]).toEqual([['B', 'C'], 1, 1]);
   });
 });

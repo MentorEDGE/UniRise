@@ -7,7 +7,7 @@ import { CHECK_BADGE, CHECK_LABEL } from '../../lib/doi';
 import type { PublicationCheck } from '../../lib/doi';
 import { ENTITIES, listColumns } from '../../lib/entities';
 import { adminApi, creditedFaculty, reloadData, useStore, visible } from '../../lib/store';
-import { dateOf, forAnalysis } from '../../lib/analytics';
+import { dateOf, forAnalysis, creditedServing } from '../../lib/analytics';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { STATUS_LABEL, STATUSES } from '../../lib/types';
 import { RecordDetail } from './RecordDetail';
@@ -67,6 +67,11 @@ export function RecordView({ kind }: { kind: EntityKind }) {
     }).sort((a, b) => dateOf(kind, b).localeCompare(dateOf(kind, a)));
   }, [db, kind, applied, scope, isFaculty, user, cfg]);
 
+  // Analytics count approved records only (2026-12-31): the table also lists drafts, entries waiting for review and
+  // rejected entries, and those must not add to totals, hours, funding or charts.
+  // A faculty member's own figures count only work done while they were here (2026-12-31); colleagues' joining dates are
+  // not sent to faculty, so the check is on their own.
+  const analysed = useMemo(() => forAnalysis(db, kind, rows).filter((r) => r.status === 'Approved' && (!isFaculty || scope !== 'mine' || creditedServing(db, kind, r).includes(user!.facultyId!))), [db, kind, rows, isFaculty, scope, user]);
   // A bar clicked in the analytics narrows the table; a new search starts again from everything.
   const [focus, setFocus] = useState<Focus | null>(null);
   useEffect(() => setFocus(null), [applied, scope, kind]);
@@ -127,8 +132,8 @@ export function RecordView({ kind }: { kind: EntityKind }) {
         </form>
       </Panel>
       {kind === 'conferences'
-        ? <Suspense fallback={<div className="panel wide insights"><p className="muted">Loading map…</p></div>}><ConferenceMap rows={forAnalysis(db, kind, rows) as Conference[]} db={db} /></Suspense>
-        : <RecordInsights key={kind} kind={kind} rows={forAnalysis(db, kind, rows)} db={db} focus={focus} onFocus={setFocus} />}
+        ? <Suspense fallback={<div className="panel wide insights"><p className="muted">Loading map…</p></div>}><ConferenceMap rows={analysed as Conference[]} listed={rows.length} db={db} /></Suspense>
+        : <RecordInsights key={kind} kind={kind} rows={analysed} listed={rows.length} db={db} focus={focus} onFocus={setFocus} />}
       <Panel size="wide">
         <DataTable rows={tableRows} columns={[...listColumns(db, kind, { showOwner: !isFaculty || scope === 'all' }), ...checkColumn]} rowKey={(r) => r.id}
           onRowClick={(r) => setOpenId(r.id)} exportName={cfg.plural} empty={`No ${cfg.plural.toLowerCase()} match the search.`} />

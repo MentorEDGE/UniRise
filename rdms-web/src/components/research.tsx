@@ -1,8 +1,7 @@
 import { useState } from 'react';
-import { creditedFaculty } from '../lib/domain';
 import type { AnyRecord, DB, EntityKind } from '../lib/types';
 import { SDGS } from '../lib/types';
-import { dateOf } from '../lib/analytics';
+import { creditedServing, dateOf } from '../lib/analytics';
 
 /** Researcher-discovery building blocks shared by Faculty Search and the research profile. */
 
@@ -36,7 +35,7 @@ export function activityByYear(db: DB, facultyId: string, thisYear = new Date().
   const counts = new Map<number, YearActivity>();
   for (const k of ACTIVITY_KINDS) {
     for (const r of db[k] as AnyRecord[]) {
-      if (r.status !== 'Approved' || !creditedFaculty(k, r).includes(facultyId)) continue;
+      if (r.status !== 'Approved' || !creditedServing(db, k, r).includes(facultyId)) continue;
       const y = Number(dateOf(k, r).slice(0, 4));
       if (!y) continue;
       const row = counts.get(y) ?? { year: y, publications: 0, projects: 0, other: 0, total: 0 };
@@ -112,7 +111,7 @@ export function highlightOptions(db: DB, facultyId: string): HighlightItem[] {
   const out: HighlightItem[] = [];
   for (const kind of HIGHLIGHT_KINDS) {
     for (const r of (db[kind] ?? []) as AnyRecord[]) {
-      if (r.status !== 'Approved' || !creditedFaculty(kind, r).includes(facultyId)) continue;
+      if (r.status !== 'Approved' || !creditedServing(db, kind, r).includes(facultyId)) continue;
       out.push({ key: `${kind}:${r.id}`, kind, id: r.id, kindLabel: KIND_LABEL[kind], title: titleOf(kind, r), year: dateOf(kind, r).slice(0, 4), record: r });
     }
   }

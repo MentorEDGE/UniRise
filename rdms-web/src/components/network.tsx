@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { creditedFaculty } from '../lib/domain';
 import { RecordDetail } from '../pages/shared/RecordDetail';
 import type { DB, Grant, Publication, SeedMoney } from '../lib/types';
+import { creditedServing } from '../lib/analytics';
 
 /**
  * Collaboration network of one researcher, built only from APPROVED publications, grants and seed-money projects:
@@ -27,13 +27,13 @@ export function outputsOf(db: DB, facultyId: string) {
   };
   const external = (name: string, institution: string, country = '') => add({ key: `X:${strip(name).toLowerCase()}|${institution.toLowerCase()}`, name: strip(name), type: 'external', institution, department: '', country });
   for (const p of db.publications as Publication[]) {
-    if (p.status !== 'Approved' || !creditedFaculty('publications', p).includes(facultyId)) continue;
+    if (p.status !== 'Approved' || !creditedServing(db, 'publications', p).includes(facultyId)) continue;
     const who = p.authors.map((a) => (a.kind === 'Faculty' && a.code ? internal(a.code, a.name) : a.kind === 'External' && a.name ? external(a.name, a.institution, a.country) : '')).filter(Boolean);
     items.push({ out: { kind: 'publications', id: p.id, title: p.title, year: p.year }, who: [...new Set(who)] });
   }
   for (const [kind, list] of [['grants', db.grants], ['seedMoney', db.seedMoney]] as const) {
     for (const g of list as (Grant | SeedMoney)[]) {
-      if (g.status !== 'Approved' || !creditedFaculty(kind, g).includes(facultyId)) continue;
+      if (g.status !== 'Approved' || !creditedServing(db, kind, g).includes(facultyId)) continue;
       const who = g.investigators.map((i) => (i.kind === 'Faculty' && i.code ? internal(i.code, i.name) : i.kind === 'External' && i.name ? external(i.name, i.institution, i.country) : '')).filter(Boolean);
       items.push({ out: { kind, id: g.id, title: g.title, year: Number(g.appliedDate.slice(0, 4)) }, who: [...new Set(who)] });
     }

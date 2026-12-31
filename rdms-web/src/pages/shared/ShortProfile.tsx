@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom';
 import { Alert, Panel } from '../../components/ui';
 import { Avatar, resolveHighlights, splitList } from '../../components/research';
-import { fmtDate, isSanctioned, joinPresent } from '../../lib/analytics';
+import { creditedServing, fmtDate, isSanctioned, joinPresent } from '../../lib/analytics';
 import { creditedFaculty } from '../../lib/domain';
 import { useStore } from '../../lib/store';
 import { normalizeBiodata } from '../../lib/domain';
@@ -20,7 +20,7 @@ export function ShortProfile() {
   if (!f) return <Panel><Alert kind="error">Faculty member not found.</Alert></Panel>;
   const raw = db.biodata.find((x) => x.facultyId === facultyId);
   const b = raw ? normalizeBiodata(raw) : undefined;
-  const mine = <T extends { status: string }>(kind: Parameters<typeof creditedFaculty>[0], xs: T[]) => xs.filter((r) => r.status === 'Approved' && creditedFaculty(kind, r as never).includes(facultyId));
+  const mine = <T extends { status: string }>(kind: Parameters<typeof creditedFaculty>[0], xs: T[]) => xs.filter((r) => r.status === 'Approved' && creditedServing(db, kind, r as never).includes(facultyId));
   const pubs = mine('publications', db.publications).sort((a, z) => z.year - a.year || z.month.localeCompare(a.month));
   const grants = mine('grants', db.grants).sort((a, z) => z.appliedDate.localeCompare(a.appliedDate));
   const projects = [...grants.filter(isSanctioned), ...mine('seedMoney', db.seedMoney)];

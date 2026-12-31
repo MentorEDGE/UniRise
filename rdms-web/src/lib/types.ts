@@ -720,3 +720,52 @@ export type ListKey = keyof typeof OPTION_LISTS;
 export const listOf = (s: Settings, key: ListKey): string[] => (s.lists?.[key]?.length ? [...s.lists[key]!] : [...OPTION_LISTS[key].defaults]);
 /** Keeps a value already chosen selectable after the list was reworded. */
 export const withCurrent = (list: string[], v: string | undefined) => (v && !list.includes(v) ? [...list, v] : list);
+
+/** The date field each kind is counted on (dateOf in analytics.ts) and how messages name it (2026-12-31). */
+const COUNTED_ON: Partial<Record<string, [string, string]>> = {
+  grants: ['appliedDate', 'applied date'], seedMoney: ['appliedDate', 'applied date'], fdps: ['fromDate', 'start date'], conferences: ['fromDate', 'start date'],
+  awards: ['awardDate', 'date received'], ipr: ['filingDate', 'filing date'], students: ['fromDate', 'start date'], industry: ['fromDate', 'start date'],
+};
+
+/**
+ * Tenure (2026-12-31): UniRise records only work done while the faculty member is at this institution, so an entry
+ * dated before their joining date is refused (the server gives the same message). Publications carry only a month:
+ * one from the joining month is accepted. '' when acceptable or when no joining date is on file.
+ */
+export function tenureProblem(kind: string, r: Record<string, unknown>, joiningDate: string): string {
+  if (!joiningDate || joiningDate.length < 10) return '';
+  const dmy = `${joiningDate.slice(8, 10)}/${joiningDate.slice(5, 7)}/${joiningDate.slice(0, 4)}`;
+  const msg = (label: string) => `The ${label} is before you joined this institution on ${dmy}. UniRise records only work done while you are here.`;
+  if (kind === 'publications') {
+    const year = Number(r.year);
+    if (!year) return '';
+    const m = Math.max(1, MONTHS.indexOf(String(r.month)) + 1);
+    return `${year}-${String(m).padStart(2, '0')}` < joiningDate.slice(0, 7) ? msg('publication date') : '';
+  }
+  const f = COUNTED_ON[kind];
+  const d = f ? String(r[f[0]] ?? '') : '';
+  return f && d && d < joiningDate ? msg(f[1]) : '';
+}
+
+/** The form field that carries the date an entry is counted on, for showing the tenure message next to it. */
+export const tenureField = (kind: string) => (kind === 'publications' ? 'year' : COUNTED_ON[kind]?.[0] ?? '');
+
+/**
+ * Research supervision counts only scholars guided at this institution (2026-12-31): a scholar who completed before
+ * the joining year is refused when the profile is saved (the server gives the same message).
+ */
+export function supervisionProblem(rows: Supervisee[], joiningDate: string): string {
+  const joined = joiningDate.slice(0, 4);
+  const x = joined ? rows.find((r) => r.name.trim() && r.status === 'Completed' && r.year && r.year < joined) : undefined;
+  return x ? `Research supervision: ${x.name.trim()} completed in ${x.year}, before you joined this institution in ${joined}. List only scholars guided here.` : '';
+}
+
+/** The supervision shown and counted for a profile: scholars guided at this institution, and the Ph.D. counts from them. */
+export function supervisionHere(b: Pick<Biodata, 'supervision' | 'phdGuided' | 'phdOngoing'> | undefined, joiningDate: string) {
+  const joined = joiningDate.slice(0, 4);
+  const list = (b?.supervision ?? []).filter((x) => x.status !== 'Completed' || !joined || !x.year || x.year >= joined);
+  const phd = list.filter((x) => x.degree === 'PhD');
+  return phd.length
+    ? { list, guided: phd.filter((x) => x.status === 'Completed').length, ongoing: phd.filter((x) => x.status === 'Current').length }
+    : { list, guided: b?.phdGuided ?? 0, ongoing: b?.phdOngoing ?? 0 };
+}

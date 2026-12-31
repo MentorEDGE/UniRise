@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Attainment, Field, Input, NumberInput, PageTitle, Panel, Select, TextArea, useToast } from '../../components/ui';
-import { biodataCompleteness, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
-import { creditedFaculty, proposeProfileChange, useStore } from '../../lib/store';
+import { creditedServing, biodataCompleteness, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
+import { proposeProfileChange, useStore } from '../../lib/store';
 import { StatusBadge } from '../../components/ui';
-import { DOB_MAX_AGE, DOB_MIN_AGE, PROFILE_LINKS, STATUS_LABEL, dobProblem, idProblem, isRealDate, latestFirst, linkAllowed, yearsProblem } from '../../lib/types';
+import { DOB_MAX_AGE, DOB_MIN_AGE, PROFILE_LINKS, STATUS_LABEL, dobProblem, idProblem, isRealDate, latestFirst, linkAllowed, supervisionHere, supervisionProblem, yearsProblem } from '../../lib/types';
 import { ProgressTracker } from '../../components/workflow';
 import { blankBiodata, normalizeBiodata, phdCounts } from '../../lib/domain';
 import { citationMetrics } from '../../lib/citations';
@@ -32,8 +32,9 @@ export function BiodataView() {
   if (user?.role === 'faculty' && facultyId !== user.facultyId) return <Panel><Alert kind="error">Profile details are private. You can only see your own.</Alert></Panel>;
   if (!f) return <Panel><Alert kind="error">Faculty member not found.</Alert></Panel>;
   const approved = <T extends { status: string }>(xs: T[]) => xs.filter((x) => x.status === 'Approved');
-  const pubs = approved(db.publications).filter((p) => creditedFaculty('publications', p).includes(facultyId)).sort((a, z) => z.year - a.year);
-  const grants = approved(db.grants).filter((g) => creditedFaculty('grants', g).includes(facultyId)).sort((a, z) => z.appliedDate.localeCompare(a.appliedDate));
+  const sup = supervisionHere(b, f.joiningDate); // scholars guided at this institution only (2026-12-31)
+  const pubs = approved(db.publications).filter((p) => creditedServing(db, 'publications', p).includes(facultyId)).sort((a, z) => z.year - a.year);
+  const grants = approved(db.grants).filter((g) => creditedServing(db, 'grants', g).includes(facultyId)).sort((a, z) => z.appliedDate.localeCompare(a.appliedDate));
   const fdps = approved(db.fdps).filter((x) => x.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
   const confs = approved(db.conferences).filter((x) => x.facultyId === facultyId).sort((a, z) => z.fromDate.localeCompare(a.fromDate));
   const honours = approved(db.awards).filter((x) => x.facultyId === facultyId).sort((a, z) => z.awardDate.localeCompare(a.awardDate));
@@ -64,7 +65,7 @@ export function BiodataView() {
           <dt>Date of Birth</dt><dd>{fmtDate(b?.dob ?? '') || '—'}</dd><dt>Gender</dt><dd>{b?.gender || '—'}</dd>
           <dt>Address</dt><dd>{b?.address || '—'}</dd><dt>Date of Joining</dt><dd>{fmtDate(f.joiningDate)}</dd>
           <dt>Google Scholar</dt><dd>{b?.googleScholar ? <a href={b.googleScholar} target="_blank" rel="noreferrer">{b.googleScholar}</a> : '—'}</dd>
-          <dt>Ph.D. guidance</dt><dd>{b?.phdGuided ?? 0} awarded, {b?.phdOngoing ?? 0} ongoing</dd>
+          <dt>Ph.D. guidance (at this institution)</dt><dd>{sup.guided} awarded, {sup.ongoing} ongoing</dd>
         </dl>
         <h2>Educational Qualifications</h2>
         {b?.qualifications.length ? <ol>{latestFirst(b.qualifications).map((q, i) => <li key={i}><b>{q.degree}</b>{q.specialization && ` in ${q.specialization}`}, {q.institution} ({q.year})</li>)}</ol> : <p className="muted">Not entered.</p>}
@@ -88,7 +89,7 @@ export function BiodataView() {
         <h2>Intellectual Property ({ipr.length})</h2>
         {ipr.length ? <ol>{ipr.map((x) => <li key={x.id}>{ipTypeLabel(x)}: <b>{x.title}</b>, {x.office}, application / registration no. {x.applicationNumber}, filed {fmtDate(x.filingDate)} — {x.stage}{x.grantDate && ` (${fmtDate(x.grantDate)})`}{x.coOwners && `; with ${x.coOwners}`}</li>)}</ol> : <p className="muted">No approved intellectual property.</p>}
         {!!b?.teaching.length && <><h2>Teaching</h2><ol>{b.teaching.map((c, i) => <li key={i}>{c.code && `${c.code} `}{c.title}{c.level && ` (${c.level})`}</li>)}</ol></>}
-        {!!b?.supervision.length && <><h2>Research Supervision ({b.supervision.length})</h2><ol>{b.supervision.map((x, i) => <li key={i}>{x.name}, {x.degree} ({x.status}{x.year && `, ${x.year}`}){x.topic && ` — ${x.topic}`}</li>)}</ol></>}
+        {!!sup.list.length && <><h2>Research Supervision ({sup.list.length})</h2><ol>{sup.list.map((x, i) => <li key={i}>{x.name}, {x.degree} ({x.status}{x.year && `, ${x.year}`}){x.topic && ` — ${x.topic}`}</li>)}</ol></>}
         {!!b?.engagement.length && <><h2>Engagement</h2><ol>{b.engagement.map((x, i) => <li key={i}>{x.type}: {x.role}{x.organisation && `, ${x.organisation}`} ({x.from}{x.to ? `–${x.to}` : ''})</li>)}</ol></>}
         {!!b?.media.length && <><h2>Selected Media Coverage</h2><ol>{b.media.map((m, i) => <li key={i}>“{m.headline}”, {m.outlet}{m.date && `, ${fmtDate(m.date)}`}</li>)}</ol></>}
         <h2>Professional Memberships</h2>
@@ -136,7 +137,7 @@ export function BiodataEdit() {
   // Continue an open proposal if there is one; otherwise start from the approved profile.
   const open = db.profileChanges.find((c) => c.facultyId === facultyId && ['Draft', 'Submitted', 'UnderReview', 'Rework'].includes(c.status));
   const last = [...db.profileChanges].filter((c) => c.facultyId === facultyId).sort((x, y) => y.updatedAt.localeCompare(x.updatedAt))[0];
-  const auto = citationMetrics(db.publications.filter((p) => p.status === 'Approved' && creditedFaculty('publications', p).includes(facultyId)));
+  const auto = citationMetrics(db.publications.filter((p) => p.status === 'Approved' && creditedServing(db, 'publications', p).includes(facultyId)));
   const [bio, setBio] = useState<Biodata>(() => structuredClone(open ? normalizeBiodata(open.biodata) : b ? normalizeBiodata(b) : blankBiodata(facultyId, '')));
   const [photoError, setPhotoError] = useState('');
   const [fac, setFac] = useState<Faculty | undefined>(() => (f ? { ...f, ...(open?.contact ?? {}) } : undefined));
@@ -159,6 +160,7 @@ export function BiodataEdit() {
       || yearsProblem(named(bio.supervision, 'name'), 'Research supervision', ['year'], year)
       || yearsProblem(bio.engagement.filter((r) => r.organisation.trim() || r.role.trim()), 'Engagement', ['from', 'to'], year);
     if (yearError) { setError(yearError); return; }
+    const supError = supervisionProblem(named(bio.supervision, 'name'), f.joiningDate); if (supError) { setError(supError); return; }
     if (bio.media.some((m) => m.headline.trim() && m.date && (!isRealDate(m.date) || m.date > localToday()))) { setError('Media coverage: enter a real date, not in the future.'); return; }
     const badLink = PROFILE_LINKS.find((l) => bio.links[l.key] && !linkAllowed(l.key, bio.links[l.key]));
     if (badLink) { setError(`Check the ${badLink.label} link: it must be an https:// address${badLink.hosts.length ? ` on ${badLink.hosts.join(' or ')}` : ''}.`); return; }

@@ -6,7 +6,7 @@ import { ENTITIES } from '../../lib/entities';
 import { emptyBase, getDB, isEditable, saveRecord, useStore } from '../../lib/store';
 import type { Uploaded } from '../../lib/store';
 import type { AnyRecord, Author, AuthorKind, CustomField, CustomValue, EntityKind, Investigator } from '../../lib/types';
-import { AUTHOR_KINDS, customFieldsOf, boundsErrors } from '../../lib/types';
+import { AUTHOR_KINDS, customFieldsOf, boundsErrors, tenureField, tenureProblem } from '../../lib/types';
 
 export type Errors = Record<string, string>;
 
@@ -32,6 +32,8 @@ export function useEntry<T extends AnyRecord>(kind: EntityKind, blank: (facultyI
   const [note, setNote] = useState(''); // reply to the Office of Research, sent with a resubmission
 
   const existing = id ? (db[kind] as AnyRecord[]).find((r) => r.id === id) : undefined;
+  // Tenure (2026-12-31): only work done since joining this institution can be entered.
+  const joined = db.faculty.find((f) => f.id === user?.facultyId)?.joiningDate ?? '';
   let blocked = '';
   if (id && !existing) blocked = `Entry ${id} was not found.`;
   else if (existing && existing.facultyId !== user?.facultyId) blocked = 'You can only edit entries you created.';
@@ -46,9 +48,10 @@ export function useEntry<T extends AnyRecord>(kind: EntityKind, blank: (facultyI
   const [busy, setBusy] = useState(false);
   const save = async (submit: boolean) => {
     if (busy) return;
-    const errs = { ...boundsErrors(kind, rec), ...validate(rec, submit), ...customErrors(fields, rec.custom, submit) };
+    const tenure = tenureProblem(kind, rec as unknown as Record<string, unknown>, joined);
+    const errs = { ...boundsErrors(kind, rec), ...validate(rec, submit), ...customErrors(fields, rec.custom, submit), ...(tenure ? { [tenureField(kind)]: tenure } : {}) };
     setErrors(errs);
-    if (Object.keys(errs).length) { setFailure('Please correct the highlighted fields.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (Object.keys(errs).length) { setFailure(tenure || 'Please correct the highlighted fields.'); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
     setBusy(true);
     try {
       const savedId = await saveRecord(kind, rec, submit, submit ? note : '');
@@ -59,6 +62,7 @@ export function useEntry<T extends AnyRecord>(kind: EntityKind, blank: (facultyI
   const banner = (
     <>
       {failure && <Alert kind="error">{failure}</Alert>}
+      {joined && <p className="note">You joined {db.settings.institutionName} on {joined.slice(8, 10)}/{joined.slice(5, 7)}/{joined.slice(0, 4)}. Only work done since then can be entered.</p>}
       {existing?.status === 'Rework' && (
         <Alert kind="info">
           Changes requested by the Office of Research: <b>{[...existing.history].reverse().find((h) => h.remark && (h.action === 'Returned for correction' || h.action === 'Sent for rework'))?.remark}</b>

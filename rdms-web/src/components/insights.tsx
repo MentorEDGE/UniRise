@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import { dateOf, inr, isSanctioned, lakh } from '../lib/analytics';
+import { dateOf, inr, isSanctioned, lakh, studentsGuided } from '../lib/analytics';
 import type { AnyRecord, Conference, DB, EntityKind, Fdp, Grant, Honour, IndustryProject, IntellectualProperty, Publication, SeedMoney, StudentCollaboration } from '../lib/types';
 import { ipIsGranted, ipTypeLabel } from '../lib/types';
 import { useTheme } from '../lib/theme';
@@ -36,7 +36,7 @@ function config(kind: EntityKind, deptOf: (r: AnyRecord) => string) {
     case 'seedMoney': return {
       noun: 'seed-money projects',
       metrics: [count, { id: 'funding', label: 'Sanctioned funding', of: (r: AnyRecord) => (r as SeedMoney).sanctionedAmount, fmt: lakh }] as Metric[],
-      dims: [yr, dept, { id: 'status', label: 'Status', of: (r: AnyRecord) => r.status, order: 'count' }] as Dim[],
+      dims: [yr, dept] as Dim[],
     };
     case 'fdps': return {
       noun: 'FDP participations',
@@ -74,7 +74,7 @@ export function focusMatcher(kind: EntityKind, db: DB): (r: AnyRecord, f: Focus)
   return (r, f) => { const d = c.dims.find((x) => x.id === f.dim); return !d || d.of(r) === f.value; };
 }
 
-function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
+function summary(kind: EntityKind, rows: AnyRecord[], db: DB): [string, string][] {
   const n = rows.length.toLocaleString('en-IN');
   if (kind === 'publications') {
     const p = rows as Publication[];
@@ -87,7 +87,7 @@ function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
   }
   if (kind === 'seedMoney') {
     const m = rows as SeedMoney[];
-    return [['Total projects', n], ['Approved', String(m.filter((x) => x.status === 'Approved').length)], ['Requested', inr(m.reduce((a, x) => a + x.requestedAmount, 0))], ['Sanctioned', inr(m.reduce((a, x) => a + x.sanctionedAmount, 0))]];
+    return [['Total projects', n], ['Faculty funded', String(new Set(m.map((x) => x.facultyId)).size)], ['Requested', inr(m.reduce((a, x) => a + x.requestedAmount, 0))], ['Sanctioned', inr(m.reduce((a, x) => a + x.sanctionedAmount, 0))]];
   }
   if (kind === 'fdps') {
     const f = rows as Fdp[];
@@ -104,7 +104,8 @@ function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
   }
   if (kind === 'students') {
     const x = rows as StudentCollaboration[];
-    return [['Total collaborations', n], ['With PhD students', String(x.filter((r) => r.degree === 'PhD').length)], ['With Masters / MPhil students', String(x.filter((r) => r.degree !== 'PhD').length)], ['Ongoing', String(x.filter((r) => r.workStatus === 'Ongoing').length)]];
+    const g = studentsGuided(db, x);
+    return [['Total collaborations', n], ['Students guiding now', String(g.now)], ['Students guided (completed)', String(g.done)], ['With PhD students', String(x.filter((r) => r.degree === 'PhD').length)]];
   }
   if (kind === 'industry') {
     const x = rows as IndustryProject[];
@@ -114,7 +115,7 @@ function summary(kind: EntityKind, rows: AnyRecord[]): [string, string][] {
   return [['Total conferences', n], ['National', String(c.filter((x) => x.level !== 'International').length)], ['International', String(c.filter((x) => x.level === 'International').length)], ['Papers presented', String(c.filter((x) => x.participation.includes('Presented')).length)]];
 }
 
-export function RecordInsights({ kind, rows, db, focus, onFocus }: { kind: EntityKind; rows: AnyRecord[]; db: DB; focus: Focus | null; onFocus: (f: Focus | null) => void }) {
+export function RecordInsights({ kind, rows, listed, db, focus, onFocus }: { kind: EntityKind; rows: AnyRecord[]; listed?: number; db: DB; focus: Focus | null; onFocus: (f: Focus | null) => void }) {
   const theme = useTheme();
   const byId = useMemo(() => new Map(db.faculty.map((f) => [f.id, f])), [db]);
   const cfg = useMemo(() => config(kind, (r) => byId.get(r.facultyId)?.department ?? '—'), [kind, byId]);
@@ -136,7 +137,7 @@ export function RecordInsights({ kind, rows, db, focus, onFocus }: { kind: Entit
 
   return (
     <section className="panel wide insights" aria-label={`Analytics for the ${cfg.noun} below`}>
-      <div className="ins-stats">{summary(kind, focused).map(([l, v]) => <div key={l}><span>{l}</span><b>{v}</b></div>)}</div>
+      <div className="ins-stats">{summary(kind, focused, db).map(([l, v]) => <div key={l}><span>{l}</span><b>{v}</b></div>)}</div>
       <div className="ins-bar">
         <div className="net-seg" role="group" aria-label="Group by">
           {cfg.dims.map((d) => <button key={d.id} type="button" className={d.id === dim.id ? 'on' : ''} aria-pressed={d.id === dim.id} onClick={() => setDimId(d.id)}>{d.label}</button>)}
@@ -174,8 +175,10 @@ export function RecordInsights({ kind, rows, db, focus, onFocus }: { kind: Entit
             </BarChart>
           </ResponsiveContainer>
         </div>
-      ) : <p className="muted ins-empty">No {cfg.noun} match the search, so there is nothing to chart. Clear or widen the search.</p>}
-      <p className="ins-note">From the records listed below ({rows.length.toLocaleString('en-IN')}) after the search filters. Click a bar to show only those records in the table; click it again to show all.</p>
+      ) : <p className="muted ins-empty">{listed ? `None of the ${cfg.noun} listed below is approved yet, so there is nothing to count or chart.` : `No ${cfg.noun} match the search, so there is nothing to chart. Clear or widen the search.`}</p>}
+      <p className="ins-note">{listed !== undefined && listed !== rows.length
+        ? `Counts the ${rows.length.toLocaleString('en-IN')} approved of the ${listed.toLocaleString('en-IN')} entries listed below; drafts, entries waiting for review and rejected entries are not counted.`
+        : `From the ${rows.length.toLocaleString('en-IN')} approved entries listed below, after the search filters.`} Click a bar to show only those records in the table; click it again to show all.{kind === 'students' && ' Students guided counts each student once, as supervisor, co-supervisor or project guide, for work done while the faculty member is at this institution.'}</p>
     </section>
   );
 }

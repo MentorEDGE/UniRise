@@ -46,7 +46,7 @@ const path = geoPath(projection);
 const INDIA_VIEW = (() => { const [x0, y0] = projection([67, 37])!; const [x1, y1] = projection([98, 6])!; const k = Math.min(W / (x1 - x0), H / (y1 - y0)) * 0.9; return { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k }; })();
 const WORLD_VIEW = { k: 1, x: 0, y: 0 };
 
-export default function ConferenceMap({ rows, db }: { rows: Conference[]; db: DB }) {
+export default function ConferenceMap({ rows, listed, db }: { rows: Conference[]; listed?: number; db: DB }) {
   const byId = useMemo(() => new Map(db.faculty.map((f) => [f.id, f])), [db]);
   const [view, setView] = useState(INDIA_VIEW);
   const [sel, setSel] = useState<string | null>(null);
@@ -128,7 +128,7 @@ export default function ConferenceMap({ rows, db }: { rows: Conference[]; db: DB
               ))}</tbody></table>
           </div>
         </div>
-      ) : <p className="ins-note">{rows.length ? `Showing the ${rows.length} conferences listed below.` : 'No conferences match the search.'}{places.unplaced ? ` ${places.unplaced} could not be placed (no recognisable city or country).` : ''}</p>}
+      ) : <p className="ins-note">{rows.length ? (listed !== undefined && listed !== rows.length ? `Showing the ${rows.length} approved of the ${listed} conferences listed below; drafts, entries waiting for review and rejected entries are not counted.` : `Showing the ${rows.length} approved conferences listed below.`) : listed ? 'None of the conferences listed below is approved yet.' : 'No conferences match the search.'}{places.unplaced ? ` ${places.unplaced} could not be placed (no recognisable city or country).` : ''}</p>}
     </section>
   );
 }

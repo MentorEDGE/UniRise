@@ -7,13 +7,12 @@ import type { ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Alert, Field, Input, Modal, Panel, Select, useToast } from '../../components/ui';
 import { activityByYear, ActivitySpark, Avatar, SdgIcon, resolveHighlights, splitList } from '../../components/research';
-import { SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
-import { creditedFaculty } from '../../lib/domain';
+import { creditedServing, SHOW_FULL_PHONE_NUMBERS, displayPhone, fmtDate, inr, isSanctioned } from '../../lib/analytics';
 import { OA_LABEL, citationMetrics, paperSdgCounts, researchAreas } from '../../lib/citations';
 import type { CitationMetrics } from '../../lib/citations';
 import { saveFaculty, useStore } from '../../lib/store';
 import type { EntityKind, Faculty, Grant, Honour, IntellectualProperty, Publication, SeedMoney } from '../../lib/types';
-import { EARLIEST_DATE, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, FIELD_LIMITS, SDGS, idProblem, ipTypeLabel, isRealDate, kindOn, latestFirst, listOf, withCurrent } from '../../lib/types';
+import { EARLIEST_DATE, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, EXIT_REASONS, FIELD_LIMITS, SDGS, idProblem, ipTypeLabel, isRealDate, kindOn, latestFirst, listOf, supervisionHere, withCurrent } from '../../lib/types';
 import { RecordDetail } from './RecordDetail';
 import { NetworkGraph, outputsOf } from '../../components/network';
 
@@ -53,10 +52,11 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
   const [pubGroup, setPubGroup] = useState('all');
   const f = db.faculty.find((x) => x.id === facultyId);
   const b = db.biodata.find((x) => x.facultyId === facultyId);
+  const sup = supervisionHere(b, f?.joiningDate ?? ''); // scholars guided at this institution only (2026-12-31)
   const isMgmt = user?.role === 'management' || user?.role === 'office'; // institution-wide viewers
 
   const data = useMemo(() => {
-    const mine = <T extends { status: string }>(kind: EntityKind, xs: T[]) => xs.filter((r) => r.status === 'Approved' && creditedFaculty(kind, r as never).includes(facultyId));
+    const mine = <T extends { status: string }>(kind: EntityKind, xs: T[]) => xs.filter((r) => r.status === 'Approved' && creditedServing(db, kind, r as never).includes(facultyId));
     const pubs = mine('publications', db.publications).sort((a, z) => z.year - a.year || z.month.localeCompare(a.month));
     const grants = mine('grants', db.grants).sort((a, z) => z.appliedDate.localeCompare(a.appliedDate));
     const seed = mine('seedMoney', db.seedMoney).sort((a, z) => z.appliedDate.localeCompare(a.appliedDate));
@@ -99,7 +99,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
     { id: 'ipr', label: 'Intellectual Property', n: data.ipr.length, icon: I.bulb },
     ...(kindOn(db.settings, 'industry') ? [{ id: 'industry' as Tab, label: 'Industry', n: data.industry.length, icon: I.box }] : []),
     ...(kindOn(db.settings, 'students') ? [{ id: 'students' as Tab, label: 'Student Collaborations', n: data.students.length, icon: I.cap }] : []),
-    { id: 'teaching', label: 'Teaching & Supervision', n: (b?.teaching.length ?? 0) + (b?.supervision.length ?? 0), icon: I.cap },
+    { id: 'teaching', label: 'Teaching & Supervision', n: (b?.teaching.length ?? 0) + sup.list.length, icon: I.cap },
     { id: 'engagement', label: 'Engagement & Media', n: (b?.engagement.length ?? 0) + (b?.media.length ?? 0), icon: I.mic },
   ];
   const profileLink = (id: string, label: ReactNode) => (isMgmt ? <Link to={`/faculty/${id}`}>{label}</Link> : <>{label}</>);
@@ -441,7 +441,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
             </Section>
             <Section icon={I.person} title="Research supervision" sub={b?.availableToSupervise ? 'Available to supervise new research students.' : undefined}>
               {(['Current', 'Completed'] as const).map((st) => {
-                const rows = (b?.supervision ?? []).filter((x) => x.status === st);
+                const rows = sup.list.filter((x) => x.status === st);
                 return rows.length ? (
                   <div key={st} className="rp-year">
                     <h3>{st === 'Current' ? 'Current students' : 'Completed'} ({rows.length})</h3>
@@ -449,7 +449,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
                   </div>
                 ) : null;
               })}
-              {!b?.supervision.length && <p className="muted">No supervision has been added yet{b ? ` (Ph.D. guided: ${b.phdGuided}, ongoing: ${b.phdOngoing})` : ''}.</p>}
+              {!sup.list.length && <p className="muted">No supervision has been added yet{b ? ` (Ph.D. guided: ${sup.guided}, ongoing: ${sup.ongoing})` : ''}.</p>}
             </Section>
           </>
         )}

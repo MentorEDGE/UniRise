@@ -2,9 +2,9 @@ import { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BarCard } from '../../components/charts';
 import { Alert, Attainment, DataTable, PageTitle, Panel, StatusBadge, Tabs } from '../../components/ui';
-import { dateOf, facultyStats, fmtDate, joinPresent, lakh, trend, plural } from '../../lib/analytics';
+import { creditedServing, dateOf, facultyStats, fmtDate, joinPresent, lakh, trend, plural } from '../../lib/analytics';
 import { listColumns } from '../../lib/entities';
-import { creditedFaculty, useStore } from '../../lib/store';
+import { useStore } from '../../lib/store';
 import type { AnyRecord, EntityKind } from '../../lib/types';
 import { ENTITY_LABEL } from '../../lib/types';
 import { RecordDetail } from '../shared/RecordDetail';
@@ -33,7 +33,7 @@ export function Faculty360({ facultyId: given }: { facultyId?: string }) {
   const dept = (v: string) => (isMgmt ? ` · dept. avg ${v}` : '');
   const deptStats = facultyStats(db, { ...filter, department: f.department });
   const avg = (k: 'publications' | 'fdpHours' | 'conferences' | 'score') => deptStats.reduce((a, x) => a + x[k], 0) / (deptStats.length || 1);
-  const records = (db[tab] as AnyRecord[]).filter((r) => creditedFaculty(tab, r).includes(facultyId) && (isMgmt || r.status === 'Approved'))
+  const records = (db[tab] as AnyRecord[]).filter((r) => creditedServing(db, tab, r).includes(facultyId) && (isMgmt || r.status === 'Approved'))
     .filter((r) => { const d = dateOf(tab, r); return (!filter.from || d >= filter.from) && (!filter.to || d <= filter.to); })
     .sort((a, b) => dateOf(tab, b).localeCompare(dateOf(tab, a)));
   const t = db.settings.targets;

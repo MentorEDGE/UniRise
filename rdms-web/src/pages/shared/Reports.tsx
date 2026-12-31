@@ -131,7 +131,7 @@ export function SeedMoneyReport() {
   const [openId, setOpenId] = useState<string | null>(null);
   const rows = db.seedMoney.filter((s) => (!applied.from || s.appliedDate >= applied.from) && (!applied.to || s.appliedDate <= applied.to) && (!applied.status || s.status === applied.status))
     .sort((a, b) => b.appliedDate.localeCompare(a.appliedDate));
-  const counted = forAnalysis(db, 'seedMoney', rows); // figures leave out former faculty; the table lists every project
+  const counted = forAnalysis(db, 'seedMoney', rows).filter((s) => s.status === 'Approved'); // figures count approved projects of current faculty; the table lists every project
   const total = counted.reduce((a, s) => a + s.sanctionedAmount, 0);
   const [focus, setFocus] = useState<Focus | null>(null);
   const match = useMemo(() => focusMatcher('seedMoney', db), [db]);
@@ -148,7 +148,7 @@ export function SeedMoneyReport() {
         </form>
         <p className="note">Seed money window is <b>{db.settings.seedMoneyWindowOpen ? 'open' : 'closed'}</b>. The Office of Research changes it under Institution → Institution &amp; Departments.</p>
       </Panel>
-      <RecordInsights kind="seedMoney" rows={counted} db={db} focus={focus} onFocus={setFocus} />
+      <RecordInsights kind="seedMoney" rows={counted} listed={rows.length} db={db} focus={focus} onFocus={setFocus} />
       <Panel size="wide">
         <DataTable rows={tableRows} columns={listColumns(db, 'seedMoney', { showOwner: true })} rowKey={(r) => r.id} onRowClick={(r) => setOpenId(r.id)} exportName="seed_money" />
         <p className="note">Total sanctioned in the selection: <b>{inr(total)}</b>.</p>

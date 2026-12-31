@@ -5,7 +5,7 @@
  */
 import type {
   AnyRecord, Author, Biodata, Course, Engagement, HistoryItem, MediaItem, ProfileLinks, Supervisee, DB, EntityKind, Faculty, Grant, Investigator, FileRef, Notice, ProfileChange, Publication, School, Settings, Status, Limits, ReportSettings } from './types';
-import { EXIT_REASONS, PROFILE_LINKS, dobProblem, FIELD_LIMITS, EARLIEST_DATE, boundsProblem, daysInclusive, idProblem, isRealDate, yearsProblem, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCTED, CONDUCT_ROLES, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, isPhotoName, GRANT_OUTCOMES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
+import { EXIT_REASONS, PROFILE_LINKS, tenureProblem, supervisionProblem, dobProblem, FIELD_LIMITS, EARLIEST_DATE, boundsProblem, daysInclusive, idProblem, isRealDate, yearsProblem, linkAllowed, AUTHOR_KINDS, AWARD_CATEGORIES, AWARD_PHOTOS_MAX, CONDUCTED, CONDUCT_ROLES, INDUSTRY_PROJECT_TYPES, INDUSTRY_ROLES, STUDENT_COLLAB_TYPES, STUDENT_DEGREES, STUDENT_ROLES, WORK_STATUS, isPhotoName, GRANT_OUTCOMES, EMPTY_LINKS, EMPTY_SCHOLAR, ENGAGEMENT_TYPES, MAX_HIGHLIGHTS, SUPERVISION_DEGREES, SUPERVISION_STATUS, IP_DESCRIPTION_WORDS, IP_OWNERS, IP_STATUSES, IP_TYPES, LEVELS, PUB_TYPES, wordCount, DEFAULT_LIMITS, SEED_MONEY_MAX_LIMIT, limitsOf } from './types';
 import type { Conference, IndustryProject, IntellectualProperty, StudentCollaboration } from './types';
 import { normalizeDoi } from './doi';
 
@@ -309,6 +309,8 @@ export function saveRecord(db: DB, actor: Actor, kind: EntityKind, input: Record
     createdAt: existing?.createdAt ?? at, updatedAt: at, history,
   } as unknown as AnyRecord;
   validate(db, kind, saved, submit);
+  const tenure = tenureProblem(kind, saved as unknown as Record<string, unknown>, db.faculty.find((f) => f.id === actor.facultyId)?.joiningDate ?? '');
+  if (tenure) throw invalid(tenure);
   const i = list.findIndex((r) => r.id === newId);
   if (i >= 0) list[i] = saved; else list.unshift(saved);
   return newId;
@@ -477,6 +479,8 @@ export function proposeProfileChange(db: DB, actor: Actor, input: { biodata: Bio
   const open = db.profileChanges.find((c) => c.facultyId === me && ['Draft', 'Submitted', 'UnderReview', 'Rework'].includes(c.status));
   if (open?.status === 'UnderReview') throw forbid('Your profile update is being reviewed by the Office of Research. You can change it again after the review.');
   const biodata = cleanBiodata({ ...(input.biodata ?? {}), facultyId: me } as Biodata, prev, actor.name);
+  const supError = supervisionProblem(biodata.supervision, db.faculty.find((f) => f.id === me)?.joiningDate ?? '');
+  if (supError) throw invalid(supError);
   const c = input.contact ?? {};
   const contact = { email: str(c.email, 200).trim(), phone: str(c.phone, 20), orcid: str(c.orcid, 19).trim(), scopusId: str(c.scopusId, 20).trim() };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(contact.email)) throw invalid('Enter a valid email address.');

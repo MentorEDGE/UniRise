@@ -347,6 +347,14 @@ public class Profiles {
 		if (open.isPresent() && "UnderReview".equals(open.get().get("status"))) throw forbid("Your profile update is being reviewed by the Office of Research. You can change it again after the review.");
 		Map<String, Object> prev = biodataOf(me).orElse(null);
 		Map<String, Object> bio = clean(biodataIn, prev, me, a.name());
+		// Tenure (2026-12-31): only scholars guided at this institution; one completed before the joining year is refused.
+		String joined = Json.str(f.get("joiningDate"));
+		if (joined.length() >= 4) for (Object o : Json.arr(bio.get("supervision"))) {
+			var x = Json.obj(o);
+			String year = Json.str(x.get("year"));
+			if ("Completed".equals(x.get("status")) && !year.isEmpty() && year.compareTo(joined.substring(0, 4)) < 0)
+				throw invalid("Research supervision: " + Json.str(x.get("name")).trim() + " completed in " + year + ", before you joined this institution in " + joined.substring(0, 4) + ". List only scholars guided here.");
+		}
 		Map<String, Object> contact = Json.of("email", Json.str(contactIn.get("email"), 200).trim(), "phone", Json.str(contactIn.get("phone"), 20),
 			"orcid", Json.str(contactIn.get("orcid"), 19).trim(), "scopusId", Json.str(contactIn.get("scopusId"), 20).trim());
 		if (!((String) contact.get("email")).matches(EMAIL)) throw invalid("Enter a valid email address.");

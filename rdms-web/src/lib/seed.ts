@@ -1,8 +1,9 @@
 import type {
-  IndustryProject, StudentCollaboration, IntellectualProperty,
+  AnyRecord, EntityKind, IndustryProject, StudentCollaboration, IntellectualProperty,
   Author, Biodata, Conference, DB, Faculty, Fdp, Grant, HistoryItem, Honour, Investigator, Publication, School, SeedMoney, Status,
 } from './types';
 import { AWARD_WEIGHT_DEFAULTS, CONDUCT_ROLES, EMPTY_LINKS, IP_WEIGHT_DEFAULTS, MONTHS } from './types';
+import { dateOf, servedOn } from './analytics';
 
 /** Deterministic PRNG so the sample data is identical on every machine. */
 function mulberry32(seed: number) {
@@ -561,6 +562,34 @@ export function createSeed(opts: SeedOptions = DEFAULT_SEED): DB {
   }
   students.sort((x, z) => x.fromDate.localeCompare(z.fromDate));
   industry.sort((x, z) => x.fromDate.localeCompare(z.fromDate));
+
+  // Tenure (2026-12-31): UniRise records only work done while a faculty member is at this institution, so the sample
+  // data keeps to that too. Done last, so nothing generated above changes. A record dated before its owner joined is
+  // dropped; a colleague named on a paper or grant from before they joined is listed as external for it; supervision
+  // completed before the joining year is left out of the profile.
+  const byId = new Map(faculty.map((f) => [f.id, f]));
+  const byKind = { publications, grants, seedMoney, fdps, conferences, awards, ipr, students, industry } as unknown as Record<EntityKind, AnyRecord[]>;
+  const dropped = new Set<string>();
+  for (const k of Object.keys(byKind) as EntityKind[]) {
+    const keep = byKind[k].filter((r) => servedOn(byId.get(r.facultyId), dateOf(k, r), k === 'publications'));
+    byKind[k].forEach((r) => { if (!keep.includes(r)) dropped.add(r.id); });
+    byKind[k].splice(0, byKind[k].length, ...keep);
+  }
+  for (const p of publications) for (const x of p.authors) {
+    if (x.kind === 'Faculty' && x.code && x.code !== p.facultyId && !servedOn(byId.get(x.code), dateOf('publications', p), true)) Object.assign(x, { kind: 'External', code: '', institution: x.institution || 'Previous institution' });
+  }
+  for (const g of [...grants, ...seedMoney]) for (const x of g.investigators) {
+    if (x.kind === 'Faculty' && x.code && x.code !== g.facultyId && !servedOn(byId.get(x.code), g.appliedDate)) Object.assign(x, { kind: 'External', code: '', institution: x.institution || 'Previous institution' });
+  }
+  for (const b of biodata) {
+    const joined = byId.get(b.facultyId)?.joiningDate.slice(0, 4) ?? '';
+    b.highlights = b.highlights.filter((h) => !dropped.has(h.split(':')[1]));
+    if (!joined || !b.supervision.length) continue;
+    b.supervision = b.supervision.filter((x) => x.status !== 'Completed' || !x.year || x.year >= joined);
+    const phd = b.supervision.filter((x) => x.degree === 'PhD');
+    if (phd.length) { b.phdGuided = phd.filter((x) => x.status === 'Completed').length; b.phdOngoing = phd.filter((x) => x.status === 'Current').length; }
+  }
+  for (const x of students) if (x.linkedRecords && dropped.has(x.linkedRecords)) x.linkedRecords = '';
 
   return {
     version: 1,

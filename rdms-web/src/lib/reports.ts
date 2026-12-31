@@ -1,5 +1,4 @@
-import { academicYearOf, fmtDate, inr, isSanctioned } from './analytics';
-import { creditedFaculty } from './domain';
+import { creditedServing, academicYearOf, fmtDate, inr, isSanctioned } from './analytics';
 import type { AnyRecord, Conference, DB, EntityKind, Faculty, Fdp, Grant, Honour, IntellectualProperty, Publication } from './types';
 import { ipIsGranted, ipTypeLabel } from './types';
 import { schoolOf } from './org';
@@ -36,7 +35,8 @@ const award = (r: AnyRecord) => r as Honour;
 const ip = (r: AnyRecord) => r as IntellectualProperty;
 const owner = (r: AnyRecord, c: Ctx) => c.byId.get(r.facultyId);
 // Current faculty only: a former faculty member named on a shared record gets no row, department or credit in any report.
-const credited = (kind: EntityKind) => (r: AnyRecord, c: Ctx) => creditedFaculty(kind, r).filter((id) => c.byId.get(id)?.active);
+// Only for work done while they were at this institution (2026-12-31).
+const credited = (kind: EntityKind) => (r: AnyRecord, c: Ctx) => creditedServing(c.db, kind, r).filter((id) => c.byId.get(id)?.active);
 const facultyKey = (kind: EntityKind) => (r: AnyRecord, c: Ctx) => credited(kind)(r, c).map((id) => `${id} – ${c.byId.get(id)!.name}`);
 const deptKey = (kind: EntityKind) => (r: AnyRecord, c: Ctx) => [...new Set(credited(kind)(r, c).map((id) => c.byId.get(id)!.department))];
 const count: Measure = { label: 'Count', get: (rows) => rows.length };
