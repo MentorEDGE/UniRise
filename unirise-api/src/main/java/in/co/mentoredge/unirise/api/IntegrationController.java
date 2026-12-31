@@ -221,7 +221,7 @@ public class IntegrationController {
 						String name = Json.str(row.get("name"), 200).trim(), email = Json.str(row.get("email"), 200).trim();
 						if (name.isEmpty() || email.isEmpty() || canonical == null) throw RuleException.invalid("A new faculty member needs name, email and department.");
 						if (!dry) {
-							var made = users.create(new UserController.NewUser("faculty", Json.str(row.get("title"), 10), name, email, code, canonical, Json.str(row.get("designation"), 100), "active", Boolean.TRUE.equals(b.invite())), req);
+							var made = users.create(new UserController.NewUser("faculty", Json.str(row.get("title"), 10), name, email, code, canonical, Json.str(row.get("designation"), 100), "active", Boolean.TRUE.equals(b.invite()), Json.str(row.get("joiningDate"), 10)), req);
 							if (made.getStatusCode().value() != 200) throw RuleException.invalid(String.valueOf(((Map<?, ?>) made.getBody()).get("error")));
 							res.put("invited", Boolean.TRUE.equals(((Map<?, ?>) made.getBody()).get("invited")));
 						}

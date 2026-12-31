@@ -324,7 +324,7 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void 
   const toast = useToast();
   const { db, institution } = useStore();
   const departments = db.settings.departments;
-  const [f, setF] = useState({ role: 'faculty' as 'faculty' | 'management', title: 'Dr.', name: '', email: '', employeeCode: '', department: departments[0] ?? '', designation: 'Assistant Professor', status: 'active', invite: true });
+  const [f, setF] = useState({ role: 'faculty' as 'faculty' | 'management', title: 'Dr.', name: '', email: '', employeeCode: '', department: departments[0] ?? '', designation: 'Assistant Professor', status: 'active', invite: true, joiningDate: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<{ email: string; password: string; name: string; active: boolean; invited: boolean; problem: string } | null>(null);
@@ -333,6 +333,7 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void 
   const [mailReady, setMailReady] = useState<boolean | null>(null);
   useEffect(() => { mailSender.get().then((m) => { const ok = m.available && m.status === 'verified'; setMailReady(ok); if (!ok) setF((x) => ({ ...x, invite: false })); }).catch(() => setMailReady(false)); }, []);
   const save = async () => {
+    if (f.role === 'faculty' && !f.joiningDate) { setError('Enter the date the faculty member joined this institution: only work done since then can be entered.'); return; }
     setBusy(true);
     try {
       const r = await adminApi<{ temporaryPassword?: string; invited?: boolean; inviteProblem?: string }>('POST', '/office/users', { ...f, invite: f.invite && f.status === 'active' });
@@ -365,6 +366,7 @@ function AddUser({ onClose, onDone }: { onClose: () => void; onDone: () => void 
             {f.role === 'faculty' && <>
               <Field label="Employee code" required><Input value={f.employeeCode} onChange={(v) => u({ employeeCode: v })} /></Field>
               <Field label="Department" required><Select value={f.department} onChange={(v) => u({ department: v })} options={departments} /></Field>
+              <Field label="Date of joining this institution" required className="span2" hint="Only work done from this date can be entered and counted."><input type="date" value={f.joiningDate} max={new Date().toISOString().slice(0, 10)} onChange={(e) => u({ joiningDate: e.target.value })} /></Field>
             </>}
             <Field label="Designation" className={f.role === 'faculty' ? 'span2' : ''}>
               {f.role === 'faculty'

@@ -22,7 +22,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/office")
 public class UserController {
-	public record NewUser(String role, String title, String name, String email, String employeeCode, String department, String designation, String status, Boolean invite) {}
+	public record NewUser(String role, String title, String name, String email, String employeeCode, String department, String designation, String status, Boolean invite, String joiningDate) {}
 	public record StatusChange(String status, String reason) {}
 	public record RoleChange(String role) {}
 
@@ -109,6 +109,10 @@ public class UserController {
 		if (role.equals(Actor.FACULTY)) {
 			if (!code.matches("[A-Za-z0-9-]{3,20}")) return AuthController.error(HttpStatus.BAD_REQUEST, "Enter the employee code (3-20 letters or digits).");
 			if (!settings.departments().stream().anyMatch(d -> d.equalsIgnoreCase(department))) return AuthController.error(HttpStatus.BAD_REQUEST, "Choose the department.");
+			// Tenure (2026-12-31): the joining date decides which work the faculty member can enter. Blank until the Office sets it.
+			String joining = s(b.joiningDate(), 10);
+			if (!joining.isEmpty() && (!Records.realDate(joining) || joining.compareTo(Records.EARLIEST_YEAR + "-01-01") < 0 || joining.compareTo(Records.today()) > 0))
+				return AuthController.error(HttpStatus.BAD_REQUEST, "The joining date must be a real date from " + Records.EARLIEST_YEAR + ", not in the future.");
 			Long unit = departmentId(department);
 			researcherId = db.sql("SELECT id FROM researcher WHERE lower(employee_id) = lower(:c)").param("c", code).query(Long.class).optional().orElse(null);
 			if (researcherId != null && db.sql("SELECT count(*) FROM app_user WHERE researcher_id = :r AND status IN ('active','suspended')").param("r", researcherId).query(Long.class).single() > 0) {
@@ -118,7 +122,7 @@ public class UserController {
 				researcherId = db.sql("""
 					INSERT INTO researcher(name, email, employee_id, title, designation, department, joining_date) VALUES (:n, :e, :c, :t, :d, :dep, :j) RETURNING id""")
 					.param("n", name).param("e", email).param("c", code).param("t", title.isEmpty() ? "Dr." : title).param("d", designation.isEmpty() ? "Assistant Professor" : designation)
-					.param("dep", department).param("j", Records.today()).query(Long.class).single();
+					.param("dep", department).param("j", joining).query(Long.class).single();
 				if (unit != null) db.sql("INSERT INTO appointment(researcher_id, org_unit_id, designation) VALUES (:r, :u, :d)").param("r", researcherId).param("u", unit).param("d", designation).update();
 				profiles.putBiodata(code, Profiles.blank(code));
 			}

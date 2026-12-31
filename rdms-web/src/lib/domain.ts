@@ -588,7 +588,7 @@ export function ensureFacultyProfile(db: DB, p: { id: string; title: string; nam
   if (existing) return existing.id;
   if (!/^[A-Za-z0-9-]{3,20}$/.test(p.id)) throw invalid('Employee code must be 3-20 letters or digits.');
   if (!db.settings.departments.includes(p.department)) throw invalid('Choose one of the institution’s departments.');
-  db.faculty.push({ id: p.id, title: p.title || 'Dr.', name: p.name, designation: p.designation || 'Assistant Professor', department: p.department, email: p.email, phone: '', joiningDate: now().slice(0, 10), orcid: '', scopusId: '', active: true });
+  db.faculty.push({ id: p.id, title: p.title || 'Dr.', name: p.name, designation: p.designation || 'Assistant Professor', department: p.department, email: p.email, phone: '', joiningDate: '', orcid: '', scopusId: '', active: true });
   db.biodata.push(blankBiodata(p.id));
   return p.id;
 }
