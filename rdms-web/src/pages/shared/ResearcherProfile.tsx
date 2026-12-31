@@ -87,20 +87,21 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
   const areas = researchAreas(data.pubs);
   const pubSdgs = paperSdgCounts(data.pubs);
   const hasMetrics = scholar.citations != null || scholar.hIndex != null || scholar.i10Index != null;
-  const tabs: { id: Tab; label: string; n?: number; icon: ReactNode }[] = [
+  // Short labels so every tab fits on one row (2026-12-31); the full name is the tooltip and the section heading.
+  const tabs: { id: Tab; label: string; full?: string; n?: number; icon: ReactNode }[] = [
     { id: 'overview', label: 'Overview', icon: I.person },
     { id: 'network', label: 'Network', n: data.network.internal.length + data.network.external.length, icon: I.network },
     { id: 'projects', label: 'Projects', n: data.projects.length, icon: I.box },
     { id: 'publications', label: 'Publications', n: data.pubs.length, icon: I.book },
-    { id: 'grants', label: 'Grants and Fellowships', n: data.grants.length, icon: I.coin },
+    { id: 'grants', label: 'Grants', full: 'Grants and Fellowships', n: data.grants.length, icon: I.coin },
     { id: 'fdps', label: 'FDPs', n: data.fdps.length, icon: I.cap },
     { id: 'conferences', label: 'Conferences', n: data.confs.length, icon: I.screen },
-    { id: 'awards', label: 'Honours & Awards', n: data.awards.length, icon: I.trophy },
-    { id: 'ipr', label: 'Intellectual Property', n: data.ipr.length, icon: I.bulb },
+    { id: 'awards', label: 'Awards', full: 'Honours & Awards', n: data.awards.length, icon: I.trophy },
+    { id: 'ipr', label: 'IP', full: 'Intellectual Property', n: data.ipr.length, icon: I.bulb },
     ...(kindOn(db.settings, 'industry') ? [{ id: 'industry' as Tab, label: 'Industry', n: data.industry.length, icon: I.box }] : []),
-    ...(kindOn(db.settings, 'students') ? [{ id: 'students' as Tab, label: 'Student Collaborations', n: data.students.length, icon: I.cap }] : []),
-    { id: 'teaching', label: 'Teaching & Supervision', n: (b?.teaching.length ?? 0) + sup.list.length, icon: I.cap },
-    { id: 'engagement', label: 'Engagement & Media', n: (b?.engagement.length ?? 0) + (b?.media.length ?? 0), icon: I.mic },
+    ...(kindOn(db.settings, 'students') ? [{ id: 'students' as Tab, label: 'Students', full: 'Student Collaborations', n: data.students.length, icon: I.cap }] : []),
+    { id: 'teaching', label: 'Teaching', full: 'Teaching & Supervision', n: (b?.teaching.length ?? 0) + sup.list.length, icon: I.cap },
+    { id: 'engagement', label: 'Engagement', full: 'Engagement & Media', n: (b?.engagement.length ?? 0) + (b?.media.length ?? 0), icon: I.mic },
   ];
   const profileLink = (id: string, label: ReactNode) => (isMgmt ? <Link to={`/faculty/${id}`}>{label}</Link> : <>{label}</>);
 
@@ -174,7 +175,7 @@ export function ResearcherProfile({ facultyId }: { facultyId: string }) {
       <nav className="rp-tabs no-print" aria-label="Profile sections">
         <div className="rp-tabs-inner" role="tablist">
           {tabs.map((t) => (
-            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)}>
+            <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => setTab(t.id)} title={t.full} aria-label={t.full ? `${t.full}${t.n != null ? ` (${t.n})` : ''}` : undefined}>
               {t.icon}<span>{t.label}{t.n != null && ` (${t.n})`}</span>
             </button>
           ))}

@@ -2778,3 +2778,11 @@ fieldset { min-width: 0; }                       /* a fieldset otherwise grows t
 .int-notice small { font-weight: 400; color: var(--muted-fg); }
 .int-notice.bad { color: var(--bad); }
 .int-notice.warn { color: var(--warn); }
+
+/* Research profile tabs (2026-12-31): every tab on one row that fits the screen. Short labels (full names in the
+   tooltip), spacing and text size that shrink with the window; the row spreads across the full width. Below 1000px
+   (tablets and phones) the one row scrolls sideways inside the bar, since 13 tabs cannot fit legibly there. */
+@media (min-width: 1000px) {
+  .rp-tabs-inner { max-width: none !important; flex-wrap: nowrap !important; overflow-x: visible; justify-content: space-between; padding: 0 clamp(8px, 2vw, 40px); }
+  .rp-tabs button { padding: 14px clamp(4px, 0.55vw, 12px) 11px !important; font-size: clamp(12.5px, 1.02vw, 15.5px) !important; flex-shrink: 1; min-width: 0; }
+}
